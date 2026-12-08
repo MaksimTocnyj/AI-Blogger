@@ -1,11 +1,11 @@
 import httpx
 import asyncio
 import logging
+from datetime import datetime
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from py_http_mcp_server import McpServer, Param
 
-# Импорт наших модулей
 from config import MAX_BOT_TOKEN, MAX_API_URL, CHANNEL_ID, DONATTY_TOKEN
 from handlers.autopilot import publish_post
 from handlers.chat_bot import handle_user_message
@@ -13,11 +13,9 @@ from database import init_db, load_stats, add_paid_time
 from services.analytics import get_full_analytics
 from services.max_service import send_message
 
-# Настройка логирования
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Хранилище обработанных донатов (чтобы не начислить дважды)
 PROCESSED_DONATIONS = set()
 
 # --- ФОНОВЫЙ ЦИКЛ LONG POLLING (MAX) ---
@@ -27,7 +25,6 @@ async def poll_max_updates():
     
     while True:
         try:
-            # Таймаут 40 секунд. Long Polling держит соединение открытым, ожидая сообщения.
             async with httpx.AsyncClient(verify=False, timeout=40.0) as client:
                 params = {"timeout": 30}
                 if marker:
@@ -50,8 +47,6 @@ async def poll_max_updates():
                     for update in updates:
                         if update.get("update_type") == "message_created":
                             msg = update.get("message", {})
-                            
-                            # Правильный парсинг ID чата и сообщения для MAX API
                             recipient = msg.get("recipient", {})
                             body = msg.get("body", {})
                             
@@ -60,22 +55,17 @@ async def poll_max_updates():
                             message_id = str(body.get("mid"))
                             
                             if text and chat_id and chat_id != "None":
-                                logger.info(f"📩 [POLL] Сообщение от {chat_id}: {text[:20]}...")
                                 await handle_user_message(chat_id, message_id, text)
-                            else:
-                                logger.warning(f"⚠️ [POLL] Не удалось извлечь chat_id или текст: {msg}")
                                 
                         elif update.get("update_type") == "bot_started":
                             chat_id = str(update.get("chat_id"))
                             if chat_id and chat_id != "None":
-                                logger.info(f"🤖 [POLL] Бот запущен пользователем {chat_id}")
                                 await send_message(chat_id, "Привет! Я ИИ-ассистент. Задай мне любой вопрос! 🤖")
                 else:
-                    logger.error(f"⚠️ [POLL] Ошибка сервера MAX: {resp.status_code} - {resp.text}")
+                    logger.error(f"⚠️ [POLL] Ошибка сервера MAX: {resp.status_code}")
                     await asyncio.sleep(2)
                     
         except httpx.ReadTimeout:
-            # Это нормально! Таймаут означает, что 30 секунд не было сообщений.
             pass
         except Exception as e:
             logger.error(f"❌ [POLL] Исключение: {type(e).__name__}: {e}")
@@ -84,7 +74,6 @@ async def poll_max_updates():
 # --- ФОНОВЫЙ ЦИКЛ ОПРОСА DONATTY ---
 async def poll_donatty_donations():
     logger.info("💰 [DONATTY] Цикл опроса донатов запущен...")
-    # Запрашиваем последние 10 донатов, прошедших модерацию
     url = "https://api.donatty.com/v1/donations?limit=10&moderation=PASSED,NONE"
     headers = {"Authorization": f"Bearer {DONATTY_TOKEN}"}
     
@@ -95,84 +84,93 @@ async def poll_donatty_donations():
                 
                 if resp.status_code == 200:
                     data = resp.json()
-                    items = data.get("items", [])
-                    
-                    for donation in items:
+                    for donation in data.get("items", []):
                         donation_id = donation.get("id")
-                        
-                        # Пропускаем, если уже обработали
                         if donation_id in PROCESSED_DONATIONS:
                             continue
                             
-                        amount_str = donation.get("amount", {}).get("value", "0")
-                        amount = float(amount_str)
+                        amount = float(donation.get("amount", {}).get("value", "0"))
                         message = donation.get("message", "").strip()
-                        donor_name = donation.get("donorName", "Аноним")
                         
-                        # Логика: в поле "message" юзер должен написать свой логин в боте
                         if message:
-                            logger.info(f"💰 [DONATTY] Новый донат {amount}₽ от {donor_name}. Сообщение (логин): '{message}'")
+                            logger.info(f"💰 [DONATTY] Донат {amount}₽. Логин: '{message}'")
                             try:
                                 add_paid_time(message, amount)
                                 logger.info(f"✅ [DONATTY] Начислено {amount/10} дней пользователю {message}")
                             except Exception as e:
-                                logger.error(f"❌ [DONATTY] Ошибка начисления для {message}: {e}")
+                                logger.error(f"❌ [DONATTY] Ошибка начисления: {e}")
                         
-                        # Помечаем донат как обработанный
                         PROCESSED_DONATIONS.add(donation_id)
                         
                 elif resp.status_code in (401, 403):
-                    logger.error(f"❌ [DONATTY] Ошибка авторизации. Проверь DONATTY_TOKEN. Ответ: {resp.status_code}")
-                else:
-                    logger.warning(f"⚠️ [DONATTY] Неожиданный статус: {resp.status_code}")
+                    logger.error(f"❌ [DONATTY] Ошибка токена.")
                     
-        except httpx.RequestError as e:
-            logger.error(f"❌ [DONATTY] Ошибка сети: {e}")
         except Exception as e:
-            logger.error(f"❌ [DONATTY] Неизвестная ошибка: {e}")
+            logger.error(f"❌ [DONATTY] Ошибка: {e}")
             
-        # Ждем 5 секунд перед следующей проверкой
         await asyncio.sleep(5)
 
-# --- УПРАВЛЕНИЕ ЖИЗНЕННЫМ ЦИКЛОМ (LIFESPAN) ---
+# --- ПЛАНИРОВЩИК АВТОПОСТИНГА ---
+async def scheduled_autopost():
+    logger.info("⏰ [SCHEDULER] Планировщик запущен. Время постов: 09:00, 12:00, 18:00")
+    posted_times = set()
+    
+    while True:
+        now = datetime.now()
+        time_key = now.strftime("%Y-%m-%d %H:00")
+        
+        if now.hour in (9, 12, 18) and now.minute == 0:
+            if time_key not in posted_times:
+                logger.info(f"⏰ [SCHEDULER] Наступило {now.hour}:00. Запускаем автопостинг...")
+                try:
+                    text = await publish_post(username="maksimkhmelev") # Постим от имени владельца (подставь нужного)
+                    if text.startswith("❌"):
+                        logger.error(f"❌ [SCHEDULER] Ошибка публикации: {text}")
+                    else:
+                        logger.info(f"✅ [SCHEDULER] Пост опубликован! Начало: {text[:50]}...")
+                    posted_times.add(time_key)
+                except Exception as e:
+                    logger.error(f"❌ [SCHEDULER] Ошибка: {e}")
+                    
+        if now.hour == 0 and now.minute == 0:
+            posted_times.clear()
+            
+        await asyncio.sleep(30)
+
+# --- LIFESPAN ---
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 1. Инициализация базы данных пользователей (SQLite)
     init_db()
-    logger.info("🗄️ [STARTUP] База данных пользователей готова.")
+    logger.info("🗄️ [STARTUP] База данных готова.")
     
-    # 2. Очистка старых вебхуков (чтобы перейти на Long Polling)
-    logger.info("🧹 [STARTUP] Очищаем старые вебхуки...")
+    logger.info("🧹 [STARTUP] Очищаем старые вебхуки MAX...")
     async with httpx.AsyncClient(verify=False) as client:
         try:
             webhook_url = "https://ai-blogger-bmik.onrender.com/webhook/max"
-            resp = await client.delete(
+            await client.delete(
                 f"{MAX_API_URL}/subscriptions", 
                 headers={"Authorization": MAX_BOT_TOKEN},
                 params={"url": webhook_url}
             )
-            logger.info(f"✅ [STARTUP] Запрос на удаление вебхука отправлен. Ответ: {resp.status_code}")
         except Exception as e:
             logger.warning(f"⚠️ [STARTUP] Не удалось удалить вебхук: {e}")
     
-    # 3. Запуск фоновых задач (MAX и Donatty)
     task_max = asyncio.create_task(poll_max_updates())
     task_donatty = asyncio.create_task(poll_donatty_donations())
+    task_scheduler = asyncio.create_task(scheduled_autopost())
     
-    logger.info("🚀 [STARTUP] Сервер готов к работе (MAX + Donatty).")
+    logger.info("🚀 [STARTUP] Сервер готов к работе (MAX + Donatty + Scheduler).")
     
-    yield # Здесь сервер работает
+    yield
     
-    # 4. Остановка сервера
     logger.info("🛑 [SHUTDOWN] Останавливаем сервер...")
     task_max.cancel()
     task_donatty.cancel()
+    task_scheduler.cancel()
 
-# --- ИНИЦИАЛИЗАЦИЯ ПРИЛОЖЕНИЙ ---
 app = FastAPI(lifespan=lifespan)
 mcp = McpServer(server_name="ai-blogger-mcp", instructions="Инструмент для работы с каналом MAX.")
 
-# --- MCP ИНСТРУМЕНТЫ (Для подключения плагинов в ИИ) ---
 @mcp.tool(name="post_to_max", description="Публикует текстовый пост в канал MAX.")
 async def post_to_max(text: str = Param(description="Текст поста")) -> str:
     try:
@@ -183,7 +181,6 @@ async def post_to_max(text: str = Param(description="Текст поста")) ->
 
 mcp.mount(app)
 
-# --- HTTP ЭНДПОИНТЫ ---
 @app.get("/")
 async def health_check():
     return {"status": "ok", "service": "ai-blogger-mcp"}
@@ -204,7 +201,6 @@ async def autopost():
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
-# Заглушка для старых вебхуков, чтобы MAX не спамил ошибками 404
 @app.post("/webhook/max")
 async def max_webhook_stub(request: Request):
     return {"status": "ok"}
