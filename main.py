@@ -1,7 +1,7 @@
 import os
 import httpx
 from fastapi import FastAPI
-from py_http_mcp_server import McpServer, Param
+from py_http_mcp_server import McpServer
 
 app = FastAPI()
 mcp = McpServer(
@@ -10,15 +10,14 @@ mcp = McpServer(
 )
 
 MAX_BOT_TOKEN = os.environ.get("MAX_BOT_TOKEN")
-# Тот самый ID канала, который мы нашли
-CHANNEL_ID = "-77672041969890" 
+CHANNEL_ID = "-77672041969890"
 MAX_API_URL = "https://botapi.max.ru"
 
 @mcp.tool(
     name="read_channel_messages",
-    description="Читает последние сообщения из канала MAX, чтобы понять стиль и контекст.",
+    description="Читает последние сообщения из канала MAX. Параметр count - количество сообщений (по умолчанию 10).",
 )
-async def read_channel_messages(count: int = Param(default=10, description="Количество последних сообщений для чтения")) -> str:
+async def read_channel_messages(count: int = 10) -> str:
     """Возвращает историю сообщений канала."""
     if not MAX_BOT_TOKEN:
         return "Ошибка: Токен MAX_BOT_TOKEN не найден."
@@ -43,9 +42,9 @@ async def read_channel_messages(count: int = Param(default=10, description="Ко
 
 @mcp.tool(
     name="post_to_max",
-    description="Публикует текстовый пост в канал MAX.",
+    description="Публикует текстовый пост в канал MAX. Параметр text - текст поста для публикации.",
 )
-async def post_to_max(text: str = Param(description="Текст поста для публикации")) -> str:
+async def post_to_max(text: str) -> str:
     """Отправляет сообщение в MAX и возвращает статус."""
     if not MAX_BOT_TOKEN:
         return "Ошибка: Токен MAX_BOT_TOKEN не найден."
@@ -54,7 +53,7 @@ async def post_to_max(text: str = Param(description="Текст поста дл�
             response = await client.post(
                 f"{MAX_API_URL}/messages",
                 headers={"Authorization": f"Bearer {MAX_BOT_TOKEN}"},
-                params={"chat_id": CHANNEL_ID}, # Передаем ID канала в параметрах запроса
+                params={"chat_id": CHANNEL_ID},
                 json={"text": text},
                 timeout=15.0
             )
