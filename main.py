@@ -41,13 +41,30 @@ async def poll_max_updates():
                             message_id = str(msg.get("message_id"))
                             
                             if text and chat_id:
+                                print(f"📩 Получено сообщение от {chat_id}: {text[:20]}...")
                                 await handle_user_message(chat_id, message_id, text)
+                else:
+                    # Если MAX возвращает ошибку (например, 400), делаем паузу
+                    await asyncio.sleep(2)
             except Exception as e:
                 print(f"❌ Ошибка Long Polling: {e}")
-                await asyncio.sleep(5) # Пауза при ошибке
+                await asyncio.sleep(5) 
 
 @app.on_event("startup")
 async def startup_event():
+    # 1. УДАЛЯЕМ ВЕБХУК, ЧТОБЫ ПЕРЕЙТИ НА LONG POLLING
+    print("🧹 Очищаем старые вебхуки...")
+    async with httpx.AsyncClient(verify=False) as client:
+        try:
+            await client.delete(
+                f"{MAX_API_URL}/subscriptions",
+                headers={"Authorization": MAX_BOT_TOKEN}
+            )
+            print("✅ Вебхуки удалены. Теперь работает Long Polling.")
+        except Exception as e:
+            print(f"⚠️ Не удалось удалить вебхук: {e}")
+
+    # 2. ЗАПУСКАЕМ ЦИКЛ ОПРОСА
     asyncio.create_task(poll_max_updates())
 
 # --- ЭНДПОИНТЫ ---
