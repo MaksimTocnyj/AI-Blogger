@@ -15,17 +15,16 @@ MAX_API_URL = "https://botapi.max.ru"
 
 @mcp.tool(
     name="read_channel_messages",
-    description="Читает последние сообщения из канала MAX. Параметр count - количество сообщений (по умолчанию 10).",
+    description="Читает последние сообщения из канала MAX.",
 )
 async def read_channel_messages(count: int = 10) -> str:
-    """Возвращает историю сообщений канала."""
     if not MAX_BOT_TOKEN:
-        return "Ошибка: Токен MAX_BOT_TOKEN не найден."
+        return "Ошибка: Токен не найден."
     async with httpx.AsyncClient() as client:
         try:
             response = await client.get(
                 f"{MAX_API_URL}/messages",
-                headers={"Authorization": f"Bearer {MAX_BOT_TOKEN}"},
+                headers={"Authorization": MAX_BOT_TOKEN}, # <--- ИСПРАВЛЕНО
                 params={"chat_id": CHANNEL_ID, "count": count},
                 timeout=15.0
             )
@@ -42,17 +41,16 @@ async def read_channel_messages(count: int = 10) -> str:
 
 @mcp.tool(
     name="post_to_max",
-    description="Публикует текстовый пост в канал MAX. Параметр text - текст поста для публикации.",
+    description="Публикует текстовый пост в канал MAX.",
 )
 async def post_to_max(text: str) -> str:
-    """Отправляет сообщение в MAX и возвращает статус."""
     if not MAX_BOT_TOKEN:
-        return "Ошибка: Токен MAX_BOT_TOKEN не найден."
+        return "Ошибка: Токен не найден."
     async with httpx.AsyncClient() as client:
         try:
             response = await client.post(
                 f"{MAX_API_URL}/messages",
-                headers={"Authorization": f"Bearer {MAX_BOT_TOKEN}"},
+                headers={"Authorization": MAX_BOT_TOKEN}, # <--- ИСПРАВЛЕНО
                 params={"chat_id": CHANNEL_ID},
                 json={"text": text},
                 timeout=15.0
