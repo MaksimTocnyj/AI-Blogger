@@ -1,4 +1,5 @@
 import httpx
+import json
 from config import (
     MAX_BOT_TOKEN, MAX_API_URL, CHANNEL_ID,
     MAXSTAT_API_TOKEN, MAXSTAT_ENDPOINT
@@ -31,7 +32,7 @@ async def call_maxstat_tool(tool_name: str, arguments: dict) -> dict:
     headers = {
         "X-API-Token": MAXSTAT_API_TOKEN,
         "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream"  # Обязательно для Streamable HTTP
+        "Accept": "application/json, text/event-stream"
     }
     async with httpx.AsyncClient(verify=False) as client:
         resp = await client.post(
@@ -40,7 +41,14 @@ async def call_maxstat_tool(tool_name: str, arguments: dict) -> dict:
             json=payload, timeout=30.0
         )
         resp.raise_for_status()
-        return resp.json()
+        data = resp.json()
+        
+        # РАСПАКОВЫВАЕМ ОТВЕТ MAXSTAT
+        try:
+            raw_text = data["result"]["content"][0]["text"]
+            return json.loads(raw_text)
+        except (KeyError, IndexError, json.JSONDecodeError):
+            return data # Возвращаем как есть, если структура не совпала
 
 async def get_post_views(limit: int = 10) -> dict:
     return await call_maxstat_tool("get_channel_views", {"channel_id": CHANNEL_ID, "limit": limit})
