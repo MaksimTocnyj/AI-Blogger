@@ -2,3 +2,4 @@ fastapi
 uvicorn
 httpx
 py-http-mcp-server
+openai
