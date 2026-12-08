@@ -1,4 +1,5 @@
 import re
+import json
 from datetime import datetime
 from services.gigachat_service import generate_text
 from services.max_service import reply_to_message
@@ -24,6 +25,30 @@ def extract_username(url_or_id: str) -> str:
         return text
     return "@" + text
 
+async def detect_intent(text: str) -> dict:
+    """Спрашивает у GigaChat, хочет ли пользователь запостить что-то, или просто болтает."""
+    prompt = f"""Проанализируй сообщение пользователя.
+Если он просит опубликовать, запостить, написать, сгенерировать пост или сделать запись в канал, ответь СТРОГО в формате JSON:
+{{"action": "publish", "topic": "тема поста, если указана, иначе пустая строка"}}
+Если это просто общение, вопрос или любое другое действие, ответь СТРОГО:
+{{"action": "chat"}}
+Никаких других слов, только JSON.
+
+Сообщение: "{text}"
+"""
+    try:
+        # Просим ИИ вернуть только JSON
+        response = await generate_text(prompt, "Ты — классификатор намерений. Твой ответ — только валидный JSON.")
+        
+        # Вырезаем JSON из ответа (GigaChat иногда любит добавлять ```json ... ```)
+        json_match = re.search(r'\{.*\}', response, re.DOTALL)
+        if json_match:
+            return json.loads(json_match.group(0))
+        return {"action": "chat"}
+    except Exception as e:
+        print(f"⚠️ Ошибка определения интента: {e}")
+        return {"action": "chat"}
+
 async def handle_user_message(chat_id: str, message_id: str, user_text: str):
     text = user_text.strip()
 
@@ -34,7 +59,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
                 ad_text = f.read()
             await reply_to_message(chat_id, message_id, f"📢 **Актуальная реклама:**\n\n{ad_text}")
         except FileNotFoundError:
-            await reply_to_message(chat_id, message_id, "❌ Файл с рекламой (ads.txt) не найден на сервере.")
+            await reply_to_message(chat_id, message_id, "❌ Файл с рекламой (ads.txt) не найден.")
         return
 
     # --- РЕГИСТРАЦИЯ ---
@@ -68,14 +93,13 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
                     f"🔵 MAX: {max_status}\n"
                     f"✈️ TG: {tg_status}\n\n"
                     "**Доступные команды:**\n"
-                    "1. `напиши пост [тема]` - сгенерировать пост\n"
-                    "2. `/addchannelmax ссылка` - привязать MAX\n"
-                    "3. `/addchanneltg ссылка` - привязать Telegram\n"
-                    "4. `статистика` - посмотреть охваты\n"
+                    "1. `напиши пост [тема]` (или просто скажи 'Опубликуй')\n"
+                    "2. `/addchannelmax ссылка`\n"
+                    "3. `/addchanneltg ссылка`\n"
+                    "4. `статистика`\n"
                     "5. `/status` - проверить подписку\n"
-                    "6. `/pay` - инструкция по оплате\n"
-                    "7. `/ads` - посмотреть рекламу\n"
-                    "8. `выйти` - завершить сессию"
+                    "6. `/pay` - оплатить\n"
+                    "7. `выйти`"
                 )
             else:
                 await reply_to_message(chat_id, message_id, "❌ Неверный логин или пароль.")
@@ -86,7 +110,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
     current_user = active_sessions.get(chat_id)
     
     if current_user:
-        # --- СТАТУС ПОДПИСКИ ---
+        # --- ЖЕСТКИЕ КОМАНДЫ (Выполняются моментально) ---
         if text.lower() == "/status":
             user_data = get_user_data(current_user)
             if user_data.get("is_owner") == 1:
@@ -110,20 +134,18 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             await reply_to_message(chat_id, message_id, status_msg)
             return
 
-        # --- ОПЛАТА ---
         if text.lower() == "/pay":
             await reply_to_message(chat_id, message_id, 
                 "💳 **Оплата AI-Blogger**\n"
                 "Тариф: **10₽ = 1 день** подписки.\n\n"
                 "**Как оплатить:**\n"
-                "1. Перейдите по ссылке: https://donatty.com/cannon_wot\n"
+                "1. Перейдите по ссылке: [ССЫЛКА_НА_ТВОЮ_СТРАНИЦУ_DONATTY]\n"
                 "2. В поле **«Сообщение»** обязательно напишите ваш логин: **" + current_user + "**\n"
                 "3. Оплатите нужную сумму (минимум 10₽).\n\n"
                 "Подписка активируется автоматически в течение 1 минуты!"
             )
             return
 
-        # --- АДМИН КОМАНДА ---
         if current_user == "maksimkhmelev" and text.startswith("/give_pro "):
             parts = text.split()
             if len(parts) == 3:
@@ -138,16 +160,6 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
                 await reply_to_message(chat_id, message_id, "⚠️ Использование: `/give_pro username 50`")
             return
 
-        # --- ПРОВЕРКА ПОДПИСКИ ПЕРЕД ГЕНЕРАЦИЕЙ ---
-        if not check_subscription(current_user) and text.lower().startswith("напиши пост"):
-            await reply_to_message(chat_id, message_id, 
-                "❌ **Пробный период закончился!**\n\n"
-                "Чтобы продолжить генерацию постов, пополните баланс.\n"
-                "Введите `/pay` для инструкции."
-            )
-            return
-
-        # --- ПРИВЯЗКА КАНАЛА MAX ---
         if text.startswith("/addchannelmax"):
             parts = text.split(maxsplit=1)
             if len(parts) < 2:
@@ -159,7 +171,6 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             await reply_to_message(chat_id, message_id, f"✅ Канал MAX `{parsed_id}` привязан!\n⚠️ Убедитесь, что бот добавлен в канал как админ.")
             return
 
-        # --- ПРИВЯЗКА КАНАЛА TELEGRAM ---
         if text.startswith("/addchanneltg"):
             parts = text.split(maxsplit=1)
             if len(parts) < 2:
@@ -171,21 +182,6 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             await reply_to_message(chat_id, message_id, f"✅ Telegram-канал `{parsed_id}` успешно привязан!\n⚠️ Убедитесь, что бот добавлен в канал как админ.")
             return
 
-        # --- ГЕНЕРАЦИЯ ПОСТА ---
-        if text.lower().startswith("напиши пост"):
-            topic = text[11:].strip() or None
-            await reply_to_message(chat_id, message_id, "⏳ Генерирую пост...")
-            try:
-                result_text = await publish_post(current_user, topic)
-                if result_text.startswith("❌"):
-                    await reply_to_message(chat_id, message_id, result_text)
-                else:
-                    await reply_to_message(chat_id, message_id, f"✅ Опубликовано!\n\nНачало:\n{result_text[:150]}...")
-            except Exception as e:
-                await reply_to_message(chat_id, message_id, f"❌ Ошибка: {e}")
-            return
-
-        # --- СТАТИСТИКА ---
         if "статистика" in text.lower():
             user_data = get_user_data(current_user)
             channel_id = user_data.get("channel_id")
@@ -199,13 +195,41 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
                 await reply_to_message(chat_id, message_id, f"⚠️ Ошибка статистики: {e}")
             return
 
-        # --- ВЫХОД ---
-        elif text.lower() in ["выйти", "logout"]:
+        if text.lower() in ["выйти", "logout"]:
             del active_sessions[chat_id]
             await reply_to_message(chat_id, message_id, "🔒 Вы вышли.")
             return
 
-    # --- ОБЫЧНЫЙ ДИАЛОГ ---
+        # ==========================================
+        # УМНОЕ ОПРЕДЕЛЕНИЕ НАМЕРЕНИЙ (Если это не команда выше)
+        # ==========================================
+        # Проверяем подписку
+        if not check_subscription(current_user):
+            await reply_to_message(chat_id, message_id, 
+                "❌ **Пробный период закончился!**\n\n"
+                "Чтобы продолжить генерацию постов, пополните баланс.\n"
+                "Введите `/pay` для инструкции."
+            )
+            return
+
+        # Отправляем в GigaChat, чтобы он понял, что от него хотят
+        await reply_to_message(chat_id, message_id, "⏳ Анализирую запрос...") # Уведомление для юзера
+        intent = await detect_intent(text)
+        
+        if intent.get("action") == "publish":
+            topic = intent.get("topic") or None
+            await reply_to_message(chat_id, message_id, "⏳ Понял! Генерирую и публикую пост...")
+            try:
+                result_text = await publish_post(current_user, topic)
+                if result_text.startswith("❌"):
+                    await reply_to_message(chat_id, message_id, result_text)
+                else:
+                    await reply_to_message(chat_id, message_id, f"✅ Опубликовано!\n\nНачало:\n{result_text[:150]}...")
+            except Exception as e:
+                await reply_to_message(chat_id, message_id, f"❌ Ошибка: {e}")
+            return
+
+    # --- ОБЫЧНЫЙ ДИАЛОГ (Если ИИ понял, что это не пост, или если юзер не залогинен) ---
     history = load_chat_history(chat_id)
     context = "\n".join([f"{m['role']}: {m['content']}" for m in history[-10:]])
     system_prompt = f"{MAXIM_PERSONA}\n\nОтвечай дружелюбно, используй эмодзи, но по делу."
