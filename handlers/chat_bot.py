@@ -7,13 +7,23 @@ from persona import MAXIM_PERSONA
 
 from database import (
     create_user, check_user, load_chat_history, save_chat_message,
-    bind_channel, check_subscription, get_user_data, add_paid_time
+    bind_channel, bind_tg_channel, check_subscription, get_user_data, add_paid_time
 )
 
 active_sessions = {}
 
 async def handle_user_message(chat_id: str, message_id: str, user_text: str):
     text = user_text.strip()
+
+    # --- ПРОСМОТР РЕКЛАМЫ (Доступно всем) ---
+    if text.lower() == "/ads":
+        try:
+            with open("ads.txt", "r", encoding="utf-8") as f:
+                ad_text = f.read()
+            await reply_to_message(chat_id, message_id, f"📢 **Актуальная реклама:**\n\n{ad_text}")
+        except FileNotFoundError:
+            await reply_to_message(chat_id, message_id, "❌ Файл с рекламой (ads.txt) не найден на сервере.")
+        return
 
     # --- РЕГИСТРАЦИЯ ---
     if text.startswith("/newblogger "):
@@ -33,11 +43,21 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             _, username, password = parts
             if check_user(username, password):
                 active_sessions[chat_id] = username
-                # Проверяем канал
                 user_data = get_user_data(username)
-                channel_msg = f"Ваш канал: `{user_data.get('channel_id')}`" if user_data.get('channel_id') else "⚠️ Канал не привязан. Введите `/bind ID_вашего_канала`"
+                channel_msg = f"MAX: `{user_data.get('channel_id')}`" if user_data.get('channel_id') else "MAX: ❌ не привязан"
+                tg_msg = f"TG: `{user_data.get('tg_channel')}`" if user_data.get('tg_channel') else "TG: ❌ не привязан"
                 
-                await reply_to_message(chat_id, message_id, f"🔓 **Добро пожаловать, {username}!**\n{channel_msg}\n\n1. `напиши пост [тема]`\n2. `/bind ID_канала`\n3. `статистика`\n4. `/pay` (оплата)\n5. `/status` (проверка подписки)\n6. `выйти`")
+                await reply_to_message(chat_id, message_id, 
+                    f"🔓 **Добро пожаловать, {username}!**\n"
+                    f"{channel_msg}\n{tg_msg}\n\n"
+                    "1. `напиши пост [тема]`\n"
+                    "2. `/bind ID_канала` (MAX)\n"
+                    "3. `/bind_tg @username_или_ссылка` (Telegram)\n"
+                    "4. `статистика`\n"
+                    "5. `/pay` (оплата)\n"
+                    "6. `/ads` (реклама)\n"
+                    "7. `выйти`"
+                )
             else:
                 await reply_to_message(chat_id, message_id, "❌ Неверный логин или пароль.")
         return
@@ -55,13 +75,11 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             now = datetime.now()
             status_msg = "❌ **Подписка неактивна.**\nПополните баланс за 10₽/день (команда /pay)."
             
-            # Проверяем оплату
             if user_data.get("paid_until"):
                 paid_date = datetime.fromisoformat(user_data["paid_until"])
                 if paid_date > now:
                     status_msg = f"💎 **Подписка активна** до {paid_date.strftime('%d.%m.%Y %H:%M')}"
             
-            # Если оплаты нет, проверяем триал
             if "неактивна" in status_msg and user_data.get("trial_end"):
                 trial_date = datetime.fromisoformat(user_data["trial_end"])
                 if trial_date > now:
@@ -77,7 +95,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
                 "💳 **Оплата AI-Blogger**\n"
                 "Тариф: **10₽ = 1 день** подписки.\n\n"
                 "**Как оплатить:**\n"
-                "1. Перейдите по ссылке: https://donatty.com/cannon_wot\n"
+                "1. Перейдите по ссылке: [ССЫЛКА_НА_ТВОЮ_СТРАНИЦУ_DONATTY]\n"
                 "2. В поле **«Сообщение»** обязательно напишите ваш логин: **" + current_user + "**\n"
                 "3. Оплатите нужную сумму (минимум 10₽).\n\n"
                 "Подписка активируется автоматически в течение 1 минуты!"
@@ -108,14 +126,32 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             )
             return
 
-        # --- ПРИВЯЗКА КАНАЛА ---
+        # --- ПРИВЯЗКА КАНАЛА MAX ---
         if text.startswith("/bind "):
             channel_id = text.split()[1]
             if channel_id.startswith("-"):
                 bind_channel(current_user, channel_id)
-                await reply_to_message(chat_id, message_id, f"✅ Канал `{channel_id}` успешно привязан!")
+                await reply_to_message(chat_id, message_id, f"✅ Канал MAX `{channel_id}` успешно привязан!")
             else:
-                await reply_to_message(chat_id, message_id, "❌ ID канала должен начинаться с минуса.")
+                await reply_to_message(chat_id, message_id, "❌ ID канала MAX должен начинаться с минуса.")
+            return
+
+        # --- ПРИВЯЗКА КАНАЛА TELEGRAM ---
+        if text.startswith("/bind_tg "):
+            raw_arg = text.split(maxsplit=1)[1].strip()
+            # Извлекаем username из ссылки, если она передана
+            if "t.me/" in raw_arg:
+                tg_username = raw_arg.split("t.me/")[-1].split("/")[0]
+            else:
+                tg_username = raw_arg.replace("@", "")
+                
+            tg_username = "@" + tg_username
+            
+            bind_tg_channel(current_user, tg_username)
+            await reply_to_message(chat_id, message_id, 
+                f"✅ Telegram-канал `{tg_username}` успешно привязан!\n"
+                f"⚠️ Убедитесь, что ваш бот добавлен в этот канал как **администратор** с правом публикации."
+            )
             return
 
         # --- ГЕНЕРАЦИЯ ПОСТА ---
@@ -137,10 +173,10 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             user_data = get_user_data(current_user)
             channel_id = user_data.get("channel_id")
             if not channel_id:
-                await reply_to_message(chat_id, message_id, "❌ Сначала привяжите канал!")
+                await reply_to_message(chat_id, message_id, "❌ Сначала привяжите канал MAX!")
                 return
             stats = await get_channel_basic_stats(channel_id)
-            await reply_to_message(chat_id, message_id, f"👥 Подписчики: {stats.get('subscribers')}\n📝 Постов: {stats.get('total_posts')}")
+            await reply_to_message(chat_id, message_id, f"👥 Подписчики MAX: {stats.get('subscribers')}\n📝 Постов: {stats.get('total_posts')}")
             return
 
         # --- ВЫХОД ---
