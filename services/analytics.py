@@ -5,7 +5,8 @@ from config import (
 )
 
 async def get_channel_basic_stats() -> dict:
-    async with httpx.AsyncClient() as client:
+    # ДОБАВЛЕНО verify=False
+    async with httpx.AsyncClient(verify=False) as client:
         resp = await client.get(
             f"{MAX_API_URL}/chats/{CHANNEL_ID}",
             headers={"Authorization": MAX_BOT_TOKEN},
@@ -26,7 +27,8 @@ async def call_maxstat_tool(tool_name: str, arguments: dict) -> dict:
         "jsonrpc": "2.0", "method": "tools/call",
         "params": {"name": tool_name, "arguments": arguments}, "id": 1
     }
-    async with httpx.AsyncClient() as client:
+    # ДОБАВЛЕНО verify=False
+    async with httpx.AsyncClient(verify=False) as client:
         resp = await client.post(
             MAXSTAT_ENDPOINT,
             headers={"X-API-Token": MAXSTAT_API_TOKEN, "Content-Type": "application/json"},
@@ -42,7 +44,11 @@ async def get_post_likes(limit: int = 10) -> dict:
     return await call_maxstat_tool("get_channel_likes", {"channel_id": CHANNEL_ID, "limit": limit})
 
 async def get_full_analytics() -> dict:
-    basic = await get_channel_basic_stats()
+    try:
+        basic = await get_channel_basic_stats()
+    except Exception as e:
+        return {"error": f"Ошибка получения базовой статистики: {str(e)}"}
+        
     views_data, likes_data = {}, {}
     if MAXSTAT_API_TOKEN:
         try:
@@ -51,6 +57,7 @@ async def get_full_analytics() -> dict:
         except Exception as e:
             views_data = {"error": str(e)}
             likes_data = {"error": str(e)}
+            
     return {
         "subscribers": basic["subscribers"],
         "total_posts": basic["total_posts"],
