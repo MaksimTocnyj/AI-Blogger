@@ -26,9 +26,9 @@ def extract_username(url_or_id: str) -> str:
     return "@" + text
 
 async def detect_intent(text: str) -> dict:
-    """Спрашивает у GigaChat, хочет ли пользователь запостить что-то, или просто болтает."""
+    """Спрашивает у GigaChat, хочет ли пользователь запостить что-то."""
     prompt = f"""Проанализируй сообщение пользователя.
-Если он просит опубликовать, запостить, написать, сгенерировать пост или сделать запись в канал, ответь СТРОГО в формате JSON:
+Если он просит опубликовать, запостить, написать, сгенерировать пост, ответь СТРОГО в формате JSON:
 {{"action": "publish", "topic": "тема поста, если указана, иначе пустая строка"}}
 Если это просто общение, вопрос или любое другое действие, ответь СТРОГО:
 {{"action": "chat"}}
@@ -37,10 +37,7 @@ async def detect_intent(text: str) -> dict:
 Сообщение: "{text}"
 """
     try:
-        # Просим ИИ вернуть только JSON
         response = await generate_text(prompt, "Ты — классификатор намерений. Твой ответ — только валидный JSON.")
-        
-        # Вырезаем JSON из ответа (GigaChat иногда любит добавлять ```json ... ```)
         json_match = re.search(r'\{.*\}', response, re.DOTALL)
         if json_match:
             return json.loads(json_match.group(0))
@@ -52,7 +49,7 @@ async def detect_intent(text: str) -> dict:
 async def handle_user_message(chat_id: str, message_id: str, user_text: str):
     text = user_text.strip()
 
-    # --- РЕКЛАМА (Доступно всем) ---
+    # --- РЕКЛАМА ---
     if text.lower() == "/ads":
         try:
             with open("ads.txt", "r", encoding="utf-8") as f:
@@ -110,7 +107,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
     current_user = active_sessions.get(chat_id)
     
     if current_user:
-        # --- ЖЕСТКИЕ КОМАНДЫ (Выполняются моментально) ---
+        # --- ЖЕСТКИЕ КОМАНДЫ ---
         if text.lower() == "/status":
             user_data = get_user_data(current_user)
             if user_data.get("is_owner") == 1:
@@ -201,9 +198,10 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             return
 
         # ==========================================
-        # УМНОЕ ОПРЕДЕЛЕНИЕ НАМЕРЕНИЙ (Если это не команда выше)
+        # УМНОЕ ОПРЕДЕЛЕНИЕ НАМЕРЕНИЙ
         # ==========================================
-        # Проверяем подписку
+        
+        # Сначала проверяем подписку (чтобы не тратить токены ИИ зря)
         if not check_subscription(current_user):
             await reply_to_message(chat_id, message_id, 
                 "❌ **Пробный период закончился!**\n\n"
@@ -212,24 +210,43 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             )
             return
 
-        # Отправляем в GigaChat, чтобы он понял, что от него хотят
-        await reply_to_message(chat_id, message_id, "⏳ Анализирую запрос...") # Уведомление для юзера
-        intent = await detect_intent(text)
+        # Хардкод-триггеры (сработают мгновенно, без запроса к ИИ)
+        trigger_words = ["опубликуй", "запости", "напиши пост", "создай пост", "выложи пост"]
+        is_publish_intent = False
         
-        if intent.get("action") == "publish":
-            topic = intent.get("topic") or None
-            await reply_to_message(chat_id, message_id, "⏳ Понял! Генерирую и публикую пост...")
+        # Если в тексте есть триггер, но нет темы (например, просто "Опубликуй"), ставим True
+        for trigger in trigger_words:
+            if trigger in text.lower():
+                is_publish_intent = True
+                break
+
+        # Если это не очевидный триггер, спрашиваем ИИ
+        if not is_publish_intent:
+            await reply_to_message(chat_id, message_id, "⏳ Анализирую запрос...")
+            intent = await detect_intent(text)
+            if intent.get("action") == "publish":
+                is_publish_intent = True
+
+        # Выполняем публикацию, если намерение подтверждено
+        if is_publish_intent:
+            # Пытаемся вытащить тему. Если текст это просто "Опубликуй", тема будет None.
+            topic = text
+            for trigger in trigger_words:
+                topic = topic.replace(trigger, "")
+            topic = topic.strip() or None
+
+            await reply_to_message(chat_id, message_id, "⏳ Генерирую и публикую пост...")
             try:
                 result_text = await publish_post(current_user, topic)
                 if result_text.startswith("❌"):
                     await reply_to_message(chat_id, message_id, result_text)
                 else:
-                    await reply_to_message(chat_id, message_id, f"✅ Опубликовано!\n\nНачало:\n{result_text[:150]}...")
+                    await reply_to_message(chat_id, message_id, f"✅ Опубликовано в канал(ы)!\n\nНачало:\n{result_text[:150]}...")
             except Exception as e:
                 await reply_to_message(chat_id, message_id, f"❌ Ошибка: {e}")
             return
 
-    # --- ОБЫЧНЫЙ ДИАЛОГ (Если ИИ понял, что это не пост, или если юзер не залогинен) ---
+    # --- ОБЫЧНЫЙ ДИАЛОГ (Если это не публикация и не команды) ---
     history = load_chat_history(chat_id)
     context = "\n".join([f"{m['role']}: {m['content']}" for m in history[-10:]])
     system_prompt = f"{MAXIM_PERSONA}\n\nОтвечай дружелюбно, используй эмодзи, но по делу."
