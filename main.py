@@ -6,10 +6,10 @@ from fastapi import FastAPI, Request
 from py_http_mcp_server import McpServer, Param
 
 # Импорт наших модулей
-from config import MAX_BOT_TOKEN, MAX_API_URL, CHANNEL_ID
+from config import MAX_BOT_TOKEN, MAX_API_URL, CHANNEL_ID, DONATTY_TOKEN
 from handlers.autopilot import publish_post
 from handlers.chat_bot import handle_user_message
-from database import init_db, load_stats
+from database import init_db, load_stats, add_paid_time
 from services.analytics import get_full_analytics
 from services.max_service import send_message
 
@@ -17,10 +17,13 @@ from services.max_service import send_message
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# --- ФОНОВЫЙ ЦИКЛ LONG POLLING ---
+# Хранилище обработанных донатов (чтобы не начислить дважды)
+PROCESSED_DONATIONS = set()
+
+# --- ФОНОВЫЙ ЦИКЛ LONG POLLING (MAX) ---
 async def poll_max_updates():
     marker = None
-    logger.info("🔄 [POLL] Цикл опроса запущен")
+    logger.info("🔄 [POLL] Цикл опроса MAX запущен")
     
     while True:
         try:
@@ -78,6 +81,59 @@ async def poll_max_updates():
             logger.error(f"❌ [POLL] Исключение: {type(e).__name__}: {e}")
             await asyncio.sleep(5)
 
+# --- ФОНОВЫЙ ЦИКЛ ОПРОСА DONATTY ---
+async def poll_donatty_donations():
+    logger.info("💰 [DONATTY] Цикл опроса донатов запущен...")
+    # Запрашиваем последние 10 донатов, прошедших модерацию
+    url = "https://api.donatty.com/v1/donations?limit=10&moderation=PASSED,NONE"
+    headers = {"Authorization": f"Bearer {DONATTY_TOKEN}"}
+    
+    while True:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(url, headers=headers)
+                
+                if resp.status_code == 200:
+                    data = resp.json()
+                    items = data.get("items", [])
+                    
+                    for donation in items:
+                        donation_id = donation.get("id")
+                        
+                        # Пропускаем, если уже обработали
+                        if donation_id in PROCESSED_DONATIONS:
+                            continue
+                            
+                        amount_str = donation.get("amount", {}).get("value", "0")
+                        amount = float(amount_str)
+                        message = donation.get("message", "").strip()
+                        donor_name = donation.get("donorName", "Аноним")
+                        
+                        # Логика: в поле "message" юзер должен написать свой логин в боте
+                        if message:
+                            logger.info(f"💰 [DONATTY] Новый донат {amount}₽ от {donor_name}. Сообщение (логин): '{message}'")
+                            try:
+                                add_paid_time(message, amount)
+                                logger.info(f"✅ [DONATTY] Начислено {amount/10} дней пользователю {message}")
+                            except Exception as e:
+                                logger.error(f"❌ [DONATTY] Ошибка начисления для {message}: {e}")
+                        
+                        # Помечаем донат как обработанный
+                        PROCESSED_DONATIONS.add(donation_id)
+                        
+                elif resp.status_code in (401, 403):
+                    logger.error(f"❌ [DONATTY] Ошибка авторизации. Проверь DONATTY_TOKEN. Ответ: {resp.status_code}")
+                else:
+                    logger.warning(f"⚠️ [DONATTY] Неожиданный статус: {resp.status_code}")
+                    
+        except httpx.RequestError as e:
+            logger.error(f"❌ [DONATTY] Ошибка сети: {e}")
+        except Exception as e:
+            logger.error(f"❌ [DONATTY] Неизвестная ошибка: {e}")
+            
+        # Ждем 5 секунд перед следующей проверкой
+        await asyncio.sleep(5)
+
 # --- УПРАВЛЕНИЕ ЖИЗНЕННЫМ ЦИКЛОМ (LIFESPAN) ---
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -99,15 +155,18 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning(f"⚠️ [STARTUP] Не удалось удалить вебхук: {e}")
     
-    # 3. Запуск фоновой задачи
-    task = asyncio.create_task(poll_max_updates())
-    logger.info("🚀 [STARTUP] Сервер готов к работе.")
+    # 3. Запуск фоновых задач (MAX и Donatty)
+    task_max = asyncio.create_task(poll_max_updates())
+    task_donatty = asyncio.create_task(poll_donatty_donations())
+    
+    logger.info("🚀 [STARTUP] Сервер готов к работе (MAX + Donatty).")
     
     yield # Здесь сервер работает
     
     # 4. Остановка сервера
     logger.info("🛑 [SHUTDOWN] Останавливаем сервер...")
-    task.cancel()
+    task_max.cancel()
+    task_donatty.cancel()
 
 # --- ИНИЦИАЛИЗАЦИЯ ПРИЛОЖЕНИЙ ---
 app = FastAPI(lifespan=lifespan)
