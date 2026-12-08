@@ -152,7 +152,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
     # --- ОБЫЧНЫЙ ДИАЛОГ (если не залогинен) ---
     history = load_chat_history(chat_id)
     context = "\n".join([f"{m['role']}: {m['content']}" for m in history[-10:]])
-    system_prompt = f"{MAXIM_PERSONA}\n\nОтвечай кратко, по делу."
+    system_prompt = f"{MAXIM_PERSONA}\n\nОтвечай дружелюбно, используй эмодзи для выражения эмоций, но по делу."
     prompt = f"Контекст:\n{context}\n\nПользователь: {text}"
     
     answer = await generate_text(prompt, system_prompt)
