@@ -5,7 +5,6 @@ from config import (
 )
 
 async def get_channel_basic_stats() -> dict:
-    # ДОБАВЛЕНО verify=False
     async with httpx.AsyncClient(verify=False) as client:
         resp = await client.get(
             f"{MAX_API_URL}/chats/{CHANNEL_ID}",
@@ -24,14 +23,20 @@ async def call_maxstat_tool(tool_name: str, arguments: dict) -> dict:
     if not MAXSTAT_API_TOKEN:
         return {"error": "MAXSTAT_API_TOKEN не задан"}
     payload = {
-        "jsonrpc": "2.0", "method": "tools/call",
-        "params": {"name": tool_name, "arguments": arguments}, "id": 1
+        "jsonrpc": "2.0", 
+        "method": "tools/call",
+        "params": {"name": tool_name, "arguments": arguments}, 
+        "id": 1
     }
-    # ДОБАВЛЕНО verify=False
+    headers = {
+        "X-API-Token": MAXSTAT_API_TOKEN,
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream"  # Обязательно для Streamable HTTP
+    }
     async with httpx.AsyncClient(verify=False) as client:
         resp = await client.post(
             MAXSTAT_ENDPOINT,
-            headers={"X-API-Token": MAXSTAT_API_TOKEN, "Content-Type": "application/json"},
+            headers=headers,
             json=payload, timeout=30.0
         )
         resp.raise_for_status()
@@ -44,11 +49,12 @@ async def get_post_likes(limit: int = 10) -> dict:
     return await call_maxstat_tool("get_channel_likes", {"channel_id": CHANNEL_ID, "limit": limit})
 
 async def get_full_analytics() -> dict:
+    basic = {}
     try:
         basic = await get_channel_basic_stats()
     except Exception as e:
-        return {"error": f"Ошибка получения базовой статистики: {str(e)}"}
-        
+        basic = {"error": f"Ошибка базовой статистики: {str(e)}"}
+
     views_data, likes_data = {}, {}
     if MAXSTAT_API_TOKEN:
         try:
@@ -57,12 +63,15 @@ async def get_full_analytics() -> dict:
         except Exception as e:
             views_data = {"error": str(e)}
             likes_data = {"error": str(e)}
-            
+    else:
+        views_data = {"note": "MAXSTAT_API_TOKEN не задан"}
+        likes_data = {"note": "MAXSTAT_API_TOKEN не задан"}
+
     return {
-        "subscribers": basic["subscribers"],
-        "total_posts": basic["total_posts"],
-        "channel_title": basic["title"],
+        "subscribers": basic.get("subscribers", 0),
+        "total_posts": basic.get("total_posts", 0),
+        "channel_title": basic.get("title"),
         "views": views_data,
         "likes": likes_data,
-        "donations_note": "Статистика донатов доступна в @donut_bot (раздел «Статистика»).",
+        "donations_note": "Статистика донатов доступна в @donut_bot.",
     }
