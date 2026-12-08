@@ -19,3 +19,6 @@ MAXSTAT_ENDPOINT = "https://maxstat.ru/api/mcp"
 # --- Файлы ---
 STATS_FILE = "stats.json"
 CHAT_HISTORY_FILE = "chat_history.json"
+
+# config.py
+DONATTY_TOKEN = os.environ.get("DONATTY_TOKEN")
