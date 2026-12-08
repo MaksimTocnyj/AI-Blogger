@@ -1,37 +1,49 @@
 import httpx
 import asyncio
-from fastapi import FastAPI
-from py_http_mcp_server import McpServer
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request
+from py_http_mcp_server import McpServer, Param
+
+# Импорт наших модулей
+from config import MAX_BOT_TOKEN, MAX_API_URL, CHANNEL_ID
 from handlers.autopilot import publish_post
 from handlers.chat_bot import handle_user_message
 from database import load_stats
 from services.analytics import get_full_analytics
-from config import MAX_BOT_TOKEN, MAX_API_URL
+from services.max_service import send_message
 
-app = FastAPI()
-mcp = McpServer(server_name="ai-blogger-mcp", instructions="Инструмент для работы с каналом MAX.")
-mcp.mount(app)
+# Настройка логирования для Render
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 # --- ФОНОВЫЙ ЦИКЛ LONG POLLING ---
 async def poll_max_updates():
     marker = None
-    print("🔄 Запущен Long Polling для MAX...")
-    async with httpx.AsyncClient(verify=False, timeout=60.0) as client:
-        while True:
-            try:
+    logger.info("🔄 [POLL] Цикл опроса запущен")
+    
+    while True:
+        try:
+            # Используем таймаут 35 секунд (Long Polling держит соединение)
+            async with httpx.AsyncClient(verify=False, timeout=35.0) as client:
                 params = {"timeout": 30}
                 if marker:
                     params["marker"] = marker
-                    
+                
+                logger.info("🔄 [POLL] Отправка запроса GET /updates...")
                 resp = await client.get(
                     f"{MAX_API_URL}/updates",
                     headers={"Authorization": MAX_BOT_TOKEN},
                     params=params
                 )
+                
                 if resp.status_code == 200:
                     data = resp.json()
                     updates = data.get("updates", [])
                     marker = data.get("marker", marker)
+                    
+                    if updates:
+                        logger.info(f"📩 [POLL] Получено {len(updates)} новых событий")
                     
                     for update in updates:
                         if update.get("update_type") == "message_created":
@@ -41,34 +53,63 @@ async def poll_max_updates():
                             message_id = str(msg.get("message_id"))
                             
                             if text and chat_id:
-                                print(f"📩 Получено сообщение от {chat_id}: {text[:20]}...")
+                                logger.info(f"📩 [POLL] Сообщение от {chat_id}: {text[:20]}")
                                 await handle_user_message(chat_id, message_id, text)
+                                
+                        elif update.get("update_type") == "bot_started":
+                            chat_id = str(update.get("chat_id"))
+                            if chat_id:
+                                logger.info(f"🤖 [POLL] Бот запущен пользователем {chat_id}")
+                                await send_message(chat_id, "Привет! Я ИИ-ассистент Максима. Задай мне любой вопрос! 🤖")
                 else:
-                    # Если MAX возвращает ошибку (например, 400), делаем паузу
+                    logger.error(f"⚠️ [POLL] Ошибка сервера MAX: {resp.status_code} - {resp.text}")
                     await asyncio.sleep(2)
-            except Exception as e:
-                print(f"❌ Ошибка Long Polling: {e}")
-                await asyncio.sleep(5) 
+                    
+        except httpx.ReadTimeout:
+            # Это нормально! Это значит, что 30 секунд не было сообщений. Продолжаем.
+            pass
+        except Exception as e:
+            logger.error(f"❌ [POLL] Исключение: {type(e).__name__}: {e}")
+            await asyncio.sleep(5) # Пауза перед следующей попыткой
 
-@app.on_event("startup")
-async def startup_event():
-    # 1. УДАЛЯЕМ ВЕБХУК, ЧТОБЫ ПЕРЕЙТИ НА LONG POLLING
-    print("🧹 Очищаем старые вебхуки...")
+# --- УПРАВЛЕНИЕ ЖИЗНЕННЫМ ЦИКЛОМ (LIFESPAN) ---
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # 1. Старт: Удаляем вебхуки
+    logger.info("🧹 [STARTUP] Очищаем старые вебхуки...")
     async with httpx.AsyncClient(verify=False) as client:
         try:
-            await client.delete(
-                f"{MAX_API_URL}/subscriptions",
-                headers={"Authorization": MAX_BOT_TOKEN}
-            )
-            print("✅ Вебхуки удалены. Теперь работает Long Polling.")
+            await client.delete(f"{MAX_API_URL}/subscriptions", headers={"Authorization": MAX_BOT_TOKEN})
+            logger.info("✅ [STARTUP] Вебхуки удалены.")
         except Exception as e:
-            print(f"⚠️ Не удалось удалить вебхук: {e}")
+            logger.warning(f"⚠️ [STARTUP] Не удалось удалить вебхуки: {e}")
+    
+    # 2. Старт: Запускаем фоновую задачу
+    task = asyncio.create_task(poll_max_updates())
+    logger.info("🚀 [STARTUP] Сервер готов к работе.")
+    
+    yield # Сервер работает здесь
+    
+    # 3. Остановка сервера: Отменяем задачу
+    logger.info("🛑 [SHUTDOWN] Останавливаем сервер...")
+    task.cancel()
 
-    # 2. ЗАПУСКАЕМ ЦИКЛ ОПРОСА
-    asyncio.create_task(poll_max_updates())
+# --- ИНИЦИАЛИЗАЦИЯ ПРИЛОЖЕНИЙ ---
+app = FastAPI(lifespan=lifespan)
+mcp = McpServer(server_name="ai-blogger-mcp", instructions="Инструмент для работы с каналом MAX.")
 
-# --- ЭНДПОИНТЫ ---
+# --- MCP ИНСТРУМЕНТЫ (Чтобы плагин видел функции) ---
+@mcp.tool(name="post_to_max", description="Публикует текстовый пост в канал MAX.")
+async def post_to_max(text: str = Param(description="Текст поста")) -> str:
+    try:
+        await send_message(CHANNEL_ID, text)
+        return "Успех: Пост опубликован."
+    except Exception as e:
+        return f"Ошибка: {e}"
 
+mcp.mount(app)
+
+# --- HTTP ЭНДПОИНТЫ ---
 @app.get("/")
 async def health_check():
     return {"status": "ok", "service": "ai-blogger-mcp"}
