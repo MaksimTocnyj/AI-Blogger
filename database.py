@@ -10,12 +10,12 @@ DB_FILE = "users.db"
 def init_db():
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    # Создаем таблицу со всеми нужными колонками (включая paid_until)
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS users (
             username TEXT PRIMARY KEY,
             password_hash TEXT,
             channel_id TEXT,
+            tg_channel TEXT,
             bot_token TEXT,
             trial_end TEXT,
             paid_until TEXT,
@@ -23,11 +23,12 @@ def init_db():
             created_at TEXT
         )
     ''')
-    # Добавляем колонку paid_until, если база уже была создана ранее (чтобы не удалять старых юзеров)
-    try:
-        cursor.execute("ALTER TABLE users ADD COLUMN paid_until TEXT")
-    except sqlite3.OperationalError:
-        pass # Колонка уже существует
+    # Безопасное добавление новых колонок в существующую БД
+    for col in ["paid_until", "tg_channel"]:
+        try:
+            cursor.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
+        except sqlite3.OperationalError:
+            pass
     conn.commit()
     conn.close()
 
@@ -38,10 +39,8 @@ def create_user(username: str, password: str) -> bool:
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
     try:
-        # Даем 7 дней триала при регистрации
         trial_end = (datetime.now() + timedelta(days=7)).isoformat()
         is_owner = 1 if username == "maksimkhmelev" else 0
-        
         cursor.execute(
             "INSERT INTO users (username, password_hash, trial_end, is_owner, created_at) VALUES (?, ?, ?, ?, ?)",
             (username, hash_password(password), trial_end, is_owner, datetime.now().isoformat())
@@ -64,12 +63,20 @@ def check_user(username: str, password: str) -> bool:
 def get_user_data(username: str) -> dict:
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    # Добавили paid_until в запрос
-    cursor.execute("SELECT channel_id, trial_end, paid_until, is_owner FROM users WHERE username = ?", (username,))
+    cursor.execute(
+        "SELECT channel_id, trial_end, paid_until, is_owner, tg_channel FROM users WHERE username = ?", 
+        (username,)
+    )
     row = cursor.fetchone()
     conn.close()
     if row:
-        return {"channel_id": row[0], "trial_end": row[1], "paid_until": row[2], "is_owner": row[3]}
+        return {
+            "channel_id": row[0], 
+            "trial_end": row[1], 
+            "paid_until": row[2], 
+            "is_owner": row[3],
+            "tg_channel": row[4]
+        }
     return {}
 
 def bind_channel(username: str, channel_id: str):
@@ -79,35 +86,32 @@ def bind_channel(username: str, channel_id: str):
     conn.commit()
     conn.close()
 
+def bind_tg_channel(username: str, tg_channel: str):
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute("UPDATE users SET tg_channel = ? WHERE username = ?", (tg_channel, username))
+    conn.commit()
+    conn.close()
+
 def check_subscription(username: str) -> bool:
     data = get_user_data(username)
     if not data: return False
+    if data.get("is_owner") == 1: return True
     
-    # Владелец всегда бесплатно
-    if data.get("is_owner") == 1: 
-        return True
-        
     now = datetime.now()
-    
-    # Проверка оплаченных дней
     paid_until_str = data.get("paid_until")
-    if paid_until_str:
-        if now < datetime.fromisoformat(paid_until_str):
-            return True
+    if paid_until_str and now < datetime.fromisoformat(paid_until_str):
+        return True
             
-    # Проверка триала
     trial_end_str = data.get("trial_end")
-    if trial_end_str:
-        if now < datetime.fromisoformat(trial_end_str):
-            return True
-            
+    if trial_end_str and now < datetime.fromisoformat(trial_end_str):
+        return True
     return False
 
 def add_paid_time(username: str, rub_amount: float):
     """Начисляет время подписки (10 руб = 1 день)"""
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    
     data = get_user_data(username)
     now = datetime.now()
     base_date = now
@@ -117,10 +121,8 @@ def add_paid_time(username: str, rub_amount: float):
         if current_paid > now:
             base_date = current_paid 
             
-    # 10 рублей = 1 день
     days_to_add = rub_amount / 10.0 
     new_paid_until = (base_date + timedelta(days=days_to_add)).isoformat()
-    
     cursor.execute("UPDATE users SET paid_until = ? WHERE username = ?", (new_paid_until, username))
     conn.commit()
     conn.close()
