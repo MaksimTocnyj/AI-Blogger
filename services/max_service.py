@@ -2,7 +2,8 @@ import httpx
 from config import MAX_BOT_TOKEN, MAX_API_URL
 
 async def send_message(chat_id: int | str, text: str) -> dict:
-    async with httpx.AsyncClient() as client:
+    # ДОБАВЛЕНО verify=False
+    async with httpx.AsyncClient(verify=False) as client:
         resp = await client.post(
             f"{MAX_API_URL}/messages",
             headers={"Authorization": MAX_BOT_TOKEN},
@@ -14,7 +15,8 @@ async def send_message(chat_id: int | str, text: str) -> dict:
         return resp.json()
 
 async def reply_to_message(chat_id: int | str, message_id: str, text: str) -> dict:
-    async with httpx.AsyncClient() as client:
+    # ДОБАВЛЕНО verify=False
+    async with httpx.AsyncClient(verify=False) as client:
         resp = await client.post(
             f"{MAX_API_URL}/messages",
             headers={"Authorization": MAX_BOT_TOKEN},
