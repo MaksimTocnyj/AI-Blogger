@@ -18,17 +18,17 @@ def get_owner_menu():
         [{"text": "⚙️ Обучить Max AI", "callback_data": "/train"}, {"text": "📈 SMM", "callback_data": "/smm"}],
         [{"text": "🎯 Цель", "callback_data": "/goal"}, {"text": "🕒 Время", "callback_data": "/time"}, {"text": "🌍 Часовой пояс", "callback_data": "/timezone"}],
         [{"text": "🔗 Привязать каналы", "callback_data": "/bind"}],
-        [{"text": "📊 Статистика", "callback_data": "/stat"}, {"text": "📢 Купить рекламу", "callback_data": "/buyads"}],
-        [{"text": "💡 Сгенерировать рекламу", "callback_data": "/adstext"}, {"text": "📣 Рассылка", "callback_data": "/broadcast"}],
-        [{"text": "🆘 Поддержка", "callback_data": "/support"}, {"text": "🛡 Тикеты", "callback_data": "/tickets"}],
-        [{"text": "👑 Выдать админку", "callback_data": "/addmoder"}]
+        [{"text": "📊 Статистика", "callback_data": "/stat"}, {"text": "👁 Посмотреть рекламу", "callback_data": "/viewads"}],
+        [{"text": "📢 Купить рекламу", "callback_data": "/buyads"}, {"text": "💡 Сгенерировать рекламу", "callback_data": "/adstext"}],
+        [{"text": "📣 Рассылка", "callback_data": "/broadcast"}, {"text": "🆘 Поддержка", "callback_data": "/support"}],
+        [{"text": "🛡 Тикеты", "callback_data": "/tickets"}, {"text": "👑 Выдать админку", "callback_data": "/addmoder"}]
     ]
 
 def get_user_menu():
     return [
         [{"text": "✍️ Создать пост", "callback_data": "/post"}],
-        [{"text": "📊 Статистика", "callback_data": "/stat"}, {"text": "📢 Купить рекламу", "callback_data": "/buyads"}],
-        [{"text": "💡 Сгенерировать рекламу", "callback_data": "/adstext"}, {"text": "🆘 Поддержка", "callback_data": "/support"}],
+        [{"text": "📊 Статистика", "callback_data": "/stat"}, {"text": "👁 Посмотреть рекламу", "callback_data": "/viewads"}],
+        [{"text": "📢 Купить рекламу", "callback_data": "/buyads"}, {"text": "🆘 Поддержка", "callback_data": "/support"}],
         [{"text": "💳 Оплатить", "callback_data": "/pay"}]
     ]
 
@@ -86,7 +86,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
     state = data.get("state") or ""
     is_owner = (role == "owner")
 
-    # 👇 ГЛАВНОЕ ИСПРАВЛЕНИЕ: Если это команда, сбрасываем состояние ожидания!
+    # 👇 Если это команда, сбрасываем состояние
     if text.startswith("/"):
         update_user_field(current_user, "state", "")
         state = ""
@@ -146,6 +146,14 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
         update_user_field(current_user, "posting_time", text)
         await reply_to_message(chat_id, message_id, f"🕒 Время: {text}", buttons=get_owner_menu())
         return
+
+    if state == "waiting_for_ad":
+        update_user_field(current_user, "state", "")
+        create_ad_request(current_user, text)
+        await reply_to_message(chat_id, message_id, "✅ Заявка на рекламу отправлена!", buttons=get_owner_menu() if is_owner else get_user_menu())
+        try: await send_message(OWNER_USERNAME, f"🔔 Заявка на рекламу от @{current_user}:\n\n{text}\n\nЗайди в /moderate")
+        except: pass
+        return
         
     if state.startswith("waiting_for_bind_"):
         platform = state.split("_")[-1]
@@ -199,6 +207,14 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
         await reply_to_message(chat_id, message_id, "✍️ Напиши тему поста:", buttons=BACK_BUTTON)
         return
         
+    if text == "/viewads":
+        ads_text = "Реклама пока не добавлена. Купите рекламу, чтобы она появилась в постах!"
+        if os.path.exists("ads.txt"):
+            with open("ads.txt", "r", encoding="utf-8") as f: 
+                ads_text = f.read()
+        await reply_to_message(chat_id, message_id, f"👁 **Текущая реклама в постах:**\n\n{ads_text}", buttons=BACK_BUTTON)
+        return
+
     if text == "/buyads":
         update_user_field(current_user, "state", "waiting_for_ad")
         await reply_to_message(chat_id, message_id, "📢 Отправь текст твоей рекламы (он будет добавлен в конец всех твоих постов):", buttons=BACK_BUTTON)
