@@ -16,16 +16,20 @@ def init_db():
             password_hash TEXT,
             channel_id TEXT,
             tg_channel TEXT,
-            bot_token TEXT,
+            vk_channel TEXT,
+            role TEXT DEFAULT 'user',
+            theme TEXT,
+            posting_time TEXT DEFAULT '09:00,12:00,18:00',
             trial_end TEXT,
             paid_until TEXT,
-            is_owner INTEGER DEFAULT 0,
             created_at TEXT
         )
     ''')
-    for col in ["paid_until", "tg_channel"]:
+    # Безопасная миграция для старых баз
+    for col, col_type in [("paid_until", "TEXT"), ("tg_channel", "TEXT"), ("vk_channel", "TEXT"), 
+                          ("role", "TEXT DEFAULT 'user'"), ("theme", "TEXT"), ("posting_time", "TEXT DEFAULT '09:00,12:00,18:00'")]:
         try:
-            cursor.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
+            cursor.execute(f"ALTER TABLE users ADD COLUMN {col} {col_type}")
         except sqlite3.OperationalError:
             pass
     conn.commit()
@@ -33,24 +37,21 @@ def init_db():
     ensure_owner_exists()
 
 def ensure_owner_exists():
-    """Создает владельца с безлимитом при старте, если его нет."""
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    
     username = "maksimkhmelev"
     password = "Maks2708!"
-    # 👇 ВПИШИ СЮДА СВОЙ ТЕЛЕГРАМ КАНАЛ (например @maksim_blog)
-    tg_channel = "@maksimkhmelev"  
+    max_channel = "-77672041969890"
+    tg_channel = "@your_tg_channel" # ВПИШИ СВОЙ ТГ-КАНАЛ
     
     cursor.execute("SELECT username FROM users WHERE username = ?", (username,))
     if not cursor.fetchone():
         far_future = (datetime.now() + timedelta(days=3650)).isoformat()
-        cursor.execute(
-            "INSERT INTO users (username, password_hash, trial_end, paid_until, tg_channel, is_owner, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
-            (username, hashlib.sha256(password.encode()).hexdigest(), far_future, far_future, tg_channel, datetime.now().isoformat())
-        )
+        cursor.execute('''
+            INSERT INTO users (username, password_hash, channel_id, tg_channel, role, trial_end, paid_until, created_at)
+            VALUES (?, ?, ?, ?, 'owner', ?, ?, ?)
+        ''', (username, hashlib.sha256(password.encode()).hexdigest(), max_channel, tg_channel, far_future, far_future, datetime.now().isoformat()))
         conn.commit()
-        print(f"👑 [DB] Владелец {username} успешно добавлен в базу!")
     conn.close()
 
 def hash_password(password: str) -> str:
@@ -61,11 +62,9 @@ def create_user(username: str, password: str) -> bool:
     cursor = conn.cursor()
     try:
         trial_end = (datetime.now() + timedelta(days=7)).isoformat()
-        is_owner = 1 if username == "maksimkhmelev" else 0
-        cursor.execute(
-            "INSERT INTO users (username, password_hash, trial_end, is_owner, created_at) VALUES (?, ?, ?, ?, ?)",
-            (username, hash_password(password), trial_end, is_owner, datetime.now().isoformat())
-        )
+        role = 'owner' if username == "maksimkhmelev" else 'user'
+        cursor.execute("INSERT INTO users (username, password_hash, role, trial_end, created_at) VALUES (?, ?, ?, ?, ?)",
+            (username, hash_password(password), role, trial_end, datetime.now().isoformat()))
         conn.commit()
         return True
     except sqlite3.IntegrityError:
@@ -84,40 +83,35 @@ def check_user(username: str, password: str) -> bool:
 def get_user_data(username: str) -> dict:
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    cursor.execute("SELECT channel_id, trial_end, paid_until, is_owner, tg_channel FROM users WHERE username = ?", (username,))
+    cursor.execute("SELECT channel_id, tg_channel, vk_channel, role, theme, posting_time, trial_end, paid_until FROM users WHERE username = ?", (username,))
     row = cursor.fetchone()
     conn.close()
     if row:
-        return {"channel_id": row[0], "trial_end": row[1], "paid_until": row[2], "is_owner": row[3], "tg_channel": row[4]}
+        return {
+            "channel_id": row[0], "tg_channel": row[1], "vk_channel": row[2],
+            "role": row[3], "theme": row[4], "posting_time": row[5],
+            "trial_end": row[6], "paid_until": row[7]
+        }
     return {}
 
-def bind_channel(username: str, channel_id: str):
+def update_user_field(username: str, field: str, value: str):
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    cursor.execute("UPDATE users SET channel_id = ? WHERE username = ?", (channel_id, username))
-    conn.commit()
-    conn.close()
-
-def bind_tg_channel(username: str, tg_channel: str):
-    conn = sqlite3.connect(DB_FILE)
-    cursor = conn.cursor()
-    cursor.execute("UPDATE users SET tg_channel = ? WHERE username = ?", (tg_channel, username))
+    cursor.execute(f"UPDATE users SET {field} = ? WHERE username = ?", (value, username))
     conn.commit()
     conn.close()
 
 def check_subscription(username: str) -> bool:
     data = get_user_data(username)
     if not data: return False
-    if data.get("is_owner") == 1: return True
+    if data.get("role") in ["owner", "admin"]: return True
     
     now = datetime.now()
     paid_until_str = data.get("paid_until")
-    if paid_until_str and now < datetime.fromisoformat(paid_until_str):
-        return True
+    if paid_until_str and now < datetime.fromisoformat(paid_until_str): return True
             
     trial_end_str = data.get("trial_end")
-    if trial_end_str and now < datetime.fromisoformat(trial_end_str):
-        return True
+    if trial_end_str and now < datetime.fromisoformat(trial_end_str): return True
     return False
 
 def add_paid_time(username: str, rub_amount: float):
@@ -128,22 +122,23 @@ def add_paid_time(username: str, rub_amount: float):
     base_date = now
     if data.get("paid_until"):
         current_paid = datetime.fromisoformat(data["paid_until"])
-        if current_paid > now:
-            base_date = current_paid 
+        if current_paid > now: base_date = current_paid 
+            
     days_to_add = rub_amount / 10.0 
     new_paid_until = (base_date + timedelta(days=days_to_add)).isoformat()
     cursor.execute("UPDATE users SET paid_until = ? WHERE username = ?", (new_paid_until, username))
     conn.commit()
     conn.close()
 
-def get_all_users():
+def get_all_active_users():
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    cursor.execute("SELECT username, is_owner, channel_id, tg_channel FROM users")
+    cursor.execute("SELECT username FROM users WHERE channel_id IS NOT NULL OR tg_channel IS NOT NULL OR vk_channel IS NOT NULL")
     rows = cursor.fetchall()
     conn.close()
-    return rows
+    return [r[0] for r in rows]
 
+# Статистика
 def load_stats() -> dict:
     if os.path.exists(STATS_FILE):
         with open(STATS_FILE, "r", encoding="utf-8") as f: return json.load(f)
