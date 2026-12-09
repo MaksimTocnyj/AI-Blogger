@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from py_http_mcp_server import McpServer, Param
 from config import MAX_BOT_TOKEN, MAX_API_URL, DONATTY_TOKEN, CHANNEL_ID
-from handlers.autopilot import execute_publish # Изменили импорт
+from handlers.autopilot import generate_post_content, execute_publish
 from handlers.chat_bot import handle_user_message
 from database import init_db, add_paid_time, get_all_active_users, get_user_data
 from services.max_service import send_message
@@ -26,18 +26,30 @@ async def poll_max_updates():
                     updates = data.get("updates", [])
                     marker = data.get("marker", marker)
                     for update in updates:
+                        # 1. Обычные сообщения
                         if update.get("update_type") == "message_created":
                             msg = update.get("message", {})
                             chat_id = str(msg.get("recipient", {}).get("chat_id"))
                             text = msg.get("body", {}).get("text", "")
                             message_id = str(msg.get("body", {}).get("mid"))
-                            if text and chat_id: await handle_user_message(chat_id, message_id, text)
+                            if text and chat_id and chat_id != "None": 
+                                await handle_user_message(chat_id, message_id, text)
+                                
+                        # 2. Нажатия на кнопки (ИСПРАВЛЕНО)
                         elif update.get("update_type") == "message_callback":
                             cb = update.get("callback", {})
-                            chat_id = str(cb.get("message", {}).get("recipient", {}).get("chat_id"))
+                            chat_id = None
+                            if "message" in cb:
+                                chat_id = cb["message"].get("recipient", {}).get("chat_id")
+                            if not chat_id:
+                                chat_id = cb.get("user", {}).get("user_id")
+                                
                             payload = cb.get("payload", "")
-                            msg_id = str(cb.get("message", {}).get("body", {}).get("mid"))
-                            if payload and chat_id: await handle_user_message(chat_id, msg_id, "", callback_data=payload)
+                            msg_id = str(cb.get("message", {}).get("body", {}).get("mid", "0"))
+                            
+                            if payload and chat_id and str(chat_id) != "None": 
+                                await handle_user_message(str(chat_id), msg_id, callback_data=payload)
+                                
         except httpx.ReadTimeout: pass
         except Exception as e:
             logger.error(f"❌ POLL Error: {e}")
@@ -65,21 +77,14 @@ async def scheduled_autopost():
         for user in get_all_active_users():
             data = get_user_data(user)
             times = (data.get("posting_time") or "09:00,12:00,18:00").split(",")
-            tz_offset = int(data.get("timezone") or 3) # По умолчанию МСК (UTC+3)
-            
-            # Переводим время сервера (UTC) в локальное время пользователя
+            tz_offset = int(data.get("timezone") or 3)
             user_local_time = now + timedelta(hours=tz_offset)
-            
             for t in times:
                 try:
                     h, m = map(int, t.strip().split(":"))
                     key = f"{user}_{t.strip()}"
                     today = user_local_time.strftime("%Y-%m-%d")
-                    
-                    # Если локальное время юзера совпало или прошло, и мы сегодня не постили
                     if user_local_time >= user_local_time.replace(hour=h, minute=m, second=0, microsecond=0) and posted.get(key) != today:
-                        # Для автопостинга используем генерацию без предпросмотра
-                        from handlers.autopilot import generate_post_content
                         text, img_url = await generate_post_content(user)
                         if not text.startswith("❌"):
                             await execute_publish(user, text, img_url)
