@@ -13,7 +13,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 PROCESSED_DONATIONS = set()
 
-# 👇 КАРТА ПАМЯТИ: user_id -> chat_id
+# 👇 Карта памяти: user_id -> chat_id
 USER_TO_CHAT = {}
 
 async def poll_max_updates():
@@ -31,7 +31,6 @@ async def poll_max_updates():
                     marker = data.get("marker", marker)
                     
                     for update in updates:
-                        # 1. Обычные сообщения
                         if update.get("update_type") == "message_created":
                             msg = update.get("message", {})
                             chat_id = str(msg.get("recipient", {}).get("chat_id"))
@@ -39,38 +38,35 @@ async def poll_max_updates():
                             text = msg.get("body", {}).get("text", "")
                             message_id = str(msg.get("body", {}).get("mid"))
                             
-                            # Запоминаем связку
+                            # Запоминаем связь
                             if chat_id and chat_id != "None" and user_id and user_id != "None":
                                 USER_TO_CHAT[user_id] = chat_id
                                 
                             if text and chat_id and chat_id != "None": 
                                 await handle_user_message(chat_id, message_id, text)
                                 
-                        # 2. Нажатия на кнопки
                         elif update.get("update_type") == "message_callback":
                             cb = update.get("callback", {})
                             user_id = str(cb.get("user", {}).get("user_id"))
                             
-                            # Пытаемся достать chat_id из сообщения
+                            # Ищем chat_id в сообщении или в памяти
                             chat_id = None
                             if "message" in cb and cb["message"]:
                                 chat_id = str(cb["message"].get("recipient", {}).get("chat_id"))
                             
-                            # Если chat_id не пришел, берем его из нашей карты памяти
                             if (not chat_id or chat_id == "None") and user_id in USER_TO_CHAT:
                                 chat_id = USER_TO_CHAT[user_id]
                                 
-                            # Если вообще ничего не нашли, используем user_id (может выдать 404, но попытка не пытка)
                             if not chat_id or chat_id == "None":
-                                chat_id = user_id
+                                logger.error(f"❌ Не удалось найти chat_id для юзера {user_id}")
+                                continue
 
                             payload = cb.get("payload", "")
                             msg_id = "0"
                             if "message" in cb and cb["message"]:
                                 msg_id = str(cb["message"].get("body", {}).get("mid", "0"))
                             
-                            if payload and chat_id and chat_id != "None": 
-                                await handle_user_message(chat_id, msg_id, callback_data=payload)
+                            await handle_user_message(chat_id, msg_id, callback_data=payload)
                                 
         except httpx.ReadTimeout: pass
         except Exception as e:
@@ -109,7 +105,9 @@ async def scheduled_autopost():
                     today = user_local_time.strftime("%Y-%m-%d")
                     
                     if user_local_time >= user_local_time.replace(hour=h, minute=m, second=0, microsecond=0) and posted.get(key) != today:
-                        text, img_url = await generate_post_content(user)
+                        # Берем тему по умолчанию из базы (если есть) или задаем общую
+                        default_theme = data.get("theme") or "Полезный пост о технологиях"
+                        text, img_url = await generate_post_content(user, default_theme)
                         if not text.startswith("❌"):
                             await execute_publish(user, text, img_url)
                         posted[key] = today
