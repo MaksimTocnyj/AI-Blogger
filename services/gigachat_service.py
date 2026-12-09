@@ -18,11 +18,23 @@ async def get_access_token():
 
 async def generate_text(prompt, system_prompt=""):
     token = await get_access_token()
-    if not token: return "❌ Ошибка GigaChat."
+    if not token: return "❌ Ошибка авторизации GigaChat."
+    
     messages = [{"role": "system", "content": system_prompt}] if system_prompt else []
     messages.append({"role": "user", "content": prompt})
+    
     try:
         async with httpx.AsyncClient(verify=False, timeout=60.0) as client:
             resp = await client.post(GIGACHAT_API_URL, headers={"Authorization": f"Bearer {token}"}, json={"model": GIGACHAT_MODEL, "messages": messages, "temperature": 0.7})
-            return resp.json()["choices"][0]["message"]["content"] if resp.status_code == 200 else "❌ Ошибка ИИ."
-    except: return "❌ Ошибка сети."
+            
+            if resp.status_code == 200:
+                return resp.json()["choices"][0]["message"]["content"]
+            elif resp.status_code == 429:
+                logger.warning("⚠️ GigaChat 429: Слишком много запросов.")
+                return "⚠️ Слишком много запросов к ИИ. Подождите 1-2 минуты и попробуйте снова."
+            else:
+                logger.error(f"❌ GigaChat Error {resp.status_code}: {resp.text}")
+                return "❌ Ошибка нейросети. Попробуйте позже."
+    except Exception as e:
+        logger.error(f"❌ GigaChat Exception: {e}")
+        return "❌ Ошибка сети при обращении к ИИ."
