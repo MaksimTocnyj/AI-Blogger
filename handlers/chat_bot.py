@@ -109,13 +109,16 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
         await reply_to_message(chat_id, message_id, "✅ Время постинга обновлено.")
         return
 
-    # 4. ОПЛАТА
+    # 4. ОПЛАТА (ТУТ ВСТАВЛЕНА ТВОЯ ССЫЛКА)
     if text.lower() == "/pay":
         await reply_to_message(chat_id, message_id, 
-            "💳 **Оплата**\n"
-            "Ссылка: [ССЫЛКА_НА_DONATTY]\n"
-            f"В сообщении укажите логин: **{current_user}**\n"
-            "10₽ = 1 день."
+            "💳 **Оплата AI-Blogger**\n\n"
+            "Тариф: **10₽ = 1 день** подписки.\n\n"
+            "**Как оплатить:**\n"
+            "1. Перейдите по ссылке: https://donatty.com/cannon_wot\n"
+            f"2. В поле **«Сообщение»** обязательно напишите ваш логин: **{current_user}**\n"
+            "3. Оплатите нужную сумму (минимум 10₽).\n\n"
+            "Подписка активируется автоматически в течение 1-2 минут!"
         )
         return
 
