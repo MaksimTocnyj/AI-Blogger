@@ -14,22 +14,32 @@ from database import (
 active_sessions = {}
 OWNER_USERNAME = "maksimkhmelev"
 
-# --- КНОПКИ ГЛАВНОГО МЕНЮ ---
-MENU_BUTTONS = [
-    [{"text": "✍️ Создать пост", "callback_data": "/post"}],
-    [{"text": "📊 Статистика", "callback_data": "/stat"}, {"text": "⚙️ Админка", "callback_data": "/admin"}],
-    [{"text": "💳 Оплатить", "callback_data": "/pay"}, {"text": "📢 Купить рекламу", "callback_data": "/buyads"}]
-]
+# --- ДИНАМИЧЕСКИЕ КНОПКИ ---
+def get_menu_buttons(role: str):
+    """Показывает кнопку Админки только владельцу и админам"""
+    buttons = [
+        [{"text": "✍️ Создать пост", "callback_data": "/post"}],
+        [{"text": "📊 Статистика", "callback_data": "/stat"}]
+    ]
+    
+    # Если роль позволяет - добавляем кнопку Админки
+    if role in ["owner", "admin"]:
+        buttons[1].append({"text": "⚙️ Админка", "callback_data": "/admin"})
+        
+    buttons.append([
+        {"text": "💳 Оплатить", "callback_data": "/pay"},
+        {"text": "📢 Купить рекламу", "callback_data": "/buyads"}
+    ])
+    return buttons
+
 BACK_BUTTON = [[{"text": "⬅️ В меню", "callback_data": "/menu"}]]
 
 def extract_username(url: str) -> str:
-    """Извлекает @username из ссылки"""
     if "t.me/" in url or "max.ru/" in url: 
         return "@" + url.split("/")[-1].split("?")[0].strip().replace("@", "")
     return url if url.startswith(("@", "-")) else "@" + url
 
 async def handle_user_message(chat_id: str, message_id: str, user_text: str, callback_data: str = None):
-    # Если нажата кнопка, используем callback_data вместо текста
     text = callback_data if callback_data else user_text.strip()
     current_user = active_sessions.get(chat_id)
 
@@ -49,18 +59,19 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str, cal
         parts = text.split()
         if len(parts) == 3 and check_user(parts[1], parts[2]):
             active_sessions[chat_id] = parts[1]
-            await reply_to_message(chat_id, message_id, f"🔓 Привет, **{parts[1]}**! Выбери действие:", buttons=MENU_BUTTONS)
+            role = get_user_data(parts[1]).get("role", "user")
+            await reply_to_message(chat_id, message_id, f"🔓 Привет, **{parts[1]}**! Выбери действие:", buttons=get_menu_buttons(role))
         return
 
     if text == "/menu":
-        await reply_to_message(chat_id, message_id, "Главное меню:", buttons=MENU_BUTTONS)
+        role = get_user_data(current_user).get("role", "user") if current_user else "user"
+        await reply_to_message(chat_id, message_id, "Главное меню:", buttons=get_menu_buttons(role))
         return
 
     if not current_user:
         if text in ["/pay", "/admin", "/post", "/buyads", "/vk", "/max", "/telegram"]:
             await reply_to_message(chat_id, message_id, "⚠️ Сначала войдите: `/blogger логин пароль`")
             return
-        # Если это не команда, общаемся как с ИИ
         ans = await generate_text(text, MAXIM_PERSONA)
         await reply_to_message(chat_id, message_id, ans)
         return
@@ -74,20 +85,19 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str, cal
         update_user_field(current_user, "state", "")
         await reply_to_message(chat_id, message_id, "⏳ Генерирую шедевр... (10-15 сек)")
         res = await publish_post(current_user, text)
-        await reply_to_message(chat_id, message_id, res if res.startswith("❌") else f"✅ Опубликовано!\n\n{res[:100]}...", buttons=MENU_BUTTONS)
+        await reply_to_message(chat_id, message_id, res if res.startswith("❌") else f"✅ Опубликовано!\n\n{res[:100]}...", buttons=get_menu_buttons(role))
         return
         
     if state == "waiting_for_ad":
         update_user_field(current_user, "state", "")
         create_ad_request(current_user, text)
-        await reply_to_message(chat_id, message_id, "✅ Заявка отправлена админу!", buttons=MENU_BUTTONS)
+        await reply_to_message(chat_id, message_id, "✅ Заявка отправлена админу!", buttons=get_menu_buttons(role))
         try: 
             await send_message(OWNER_USERNAME, f"🔔 Заявка на рекламу от @{current_user}:\n\n{text}\n\nПроверить: /moderate")
-        except: 
-            pass
+        except: pass
         return
 
-    # --- ОБРАБОТКА КНОПОК И КОМАНД ---
+    # --- КОМАНДЫ ---
     if text == "/post":
         update_user_field(current_user, "state", "waiting_for_topic")
         await reply_to_message(chat_id, message_id, "✍️ Напиши тему поста следующим сообщением:", buttons=BACK_BUTTON)
@@ -102,21 +112,23 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str, cal
         await reply_to_message(chat_id, message_id, "📂 Твои заявки находятся на модерации. Как только владелец одобрит, они появятся в постах.", buttons=BACK_BUTTON)
         return
 
-    if text == "/moderate" and role in ["owner", "admin"]:
-        ads = get_pending_ads()
-        if not ads: 
-            return await reply_to_message(chat_id, message_id, "📭 Нет заявок.", buttons=BACK_BUTTON)
-        for ad_id, user, ad_text in ads:
-            btns = [[{"text": "✅ Одобрить", "callback_data": f"/approve_{ad_id}"}, {"text": "❌ Отклонить", "callback_data": f"/reject_{ad_id}"}]]
-            await reply_to_message(chat_id, message_id, f"📢 Заявка #{ad_id} от @{user}:\n\n{ad_text}", buttons=btns)
-        return
-        
-    if text.startswith("/approve_") and role in ["owner", "admin"]:
-        approve_ad(int(text.split("_")[1]))
-        await reply_to_message(chat_id, message_id, "✅ Реклама одобрена и добавлена в ads.txt!", buttons=MENU_BUTTONS)
+    if text == "/pay":
+        await reply_to_message(chat_id, message_id, f"💳 Оплата: https://donatty.com/cannon_wot\nВ сообщении укажите: **{current_user}**\n10₽ = 1 день.", buttons=BACK_BUTTON)
         return
 
+    if text == "/stat":
+        stats = await get_channel_basic_stats(data.get("channel_id", ""))
+        await reply_to_message(chat_id, message_id, f"📊 Подписчики: {stats.get('subscribers')}\nПостов: {stats.get('total_posts')}", buttons=BACK_BUTTON)
+        return
+
+    # ==========================================
+    # КОМАНДЫ ТОЛЬКО ДЛЯ АДМИНОВ И ВЛАДЕЛЬЦА (ЗАЩИТА)
+    # ==========================================
     if text == "/admin":
+        if role not in ["owner", "admin"]:
+            await reply_to_message(chat_id, message_id, "❌ У вас нет прав для этой команды.", buttons=BACK_BUTTON)
+            return
+            
         await reply_to_message(chat_id, message_id, 
             f"⚙️ **Админка** (Роль: {role})\n\n"
             "**Привязка каналов:**\n"
@@ -126,7 +138,10 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str, cal
             "**Инструменты:**\n"
             "`/smm` - советы от ИИ\n"
             "`/stat` - статистика\n"
-            "`/myads` - мои заявки на рекламу", buttons=BACK_BUTTON)
+            "`/myads` - мои заявки на рекламу\n\n"
+            "👑 **Для админов:**\n"
+            "`/moderate` - проверить рекламу\n"
+            "`/addmoder логин` - выдать админку", buttons=BACK_BUTTON)
         return
 
     if text == "/smm":
@@ -134,13 +149,29 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str, cal
         await reply_to_message(chat_id, message_id, f"📈 {ans}", buttons=BACK_BUTTON)
         return
 
-    if text == "/stat":
-        stats = await get_channel_basic_stats(data.get("channel_id", ""))
-        await reply_to_message(chat_id, message_id, f"📊 Подписчики: {stats.get('subscribers')}\nПостов: {stats.get('total_posts')}", buttons=BACK_BUTTON)
+    if text == "/moderate":
+        if role not in ["owner", "admin"]: return
+        ads = get_pending_ads()
+        if not ads: 
+            return await reply_to_message(chat_id, message_id, "📭 Нет заявок.", buttons=BACK_BUTTON)
+        for ad_id, user, ad_text in ads:
+            btns = [[{"text": "✅ Одобрить", "callback_data": f"/approve_{ad_id}"}, {"text": "❌ Отклонить", "callback_data": f"/reject_{ad_id}"}]]
+            await reply_to_message(chat_id, message_id, f"📢 Заявка #{ad_id} от @{user}:\n\n{ad_text}", buttons=btns)
+        return
+        
+    if text.startswith("/approve_"):
+        if role not in ["owner", "admin"]: return
+        approve_ad(int(text.split("_")[1]))
+        await reply_to_message(chat_id, message_id, "✅ Реклама одобрена и добавлена в ads.txt!", buttons=get_menu_buttons(role))
         return
 
-    if text == "/pay":
-        await reply_to_message(chat_id, message_id, f"💳 Оплата: https://donatty.com/cannon_wot\nВ сообщении укажите: **{current_user}**\n10₽ = 1 день.", buttons=BACK_BUTTON)
+    if text.startswith("/addmoder "):
+        if role != "owner": 
+            await reply_to_message(chat_id, message_id, "❌ Только владелец может выдавать админку.", buttons=BACK_BUTTON)
+            return
+        target_user = text.replace("/addmoder ", "").strip()
+        update_user_field(target_user, "role", "admin")
+        await reply_to_message(chat_id, message_id, f"👑 Пользователь {target_user} теперь админ!", buttons=BACK_BUTTON)
         return
 
     # ==========================================
@@ -148,29 +179,27 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str, cal
     # ==========================================
     if text.startswith("/max "):
         update_user_field(current_user, "channel_id", extract_username(text.replace("/max ", "")))
-        await reply_to_message(chat_id, message_id, "✅ MAX привязан.", buttons=BACK_BUTTON)
+        await reply_to_message(chat_id, message_id, "✅ MAX привязан.", buttons=get_menu_buttons(role))
         return
         
     if text.startswith("/telegram "):
         update_user_field(current_user, "tg_channel", extract_username(text.replace("/telegram ", "")))
-        await reply_to_message(chat_id, message_id, "✅ TG привязан.", buttons=BACK_BUTTON)
+        await reply_to_message(chat_id, message_id, "✅ TG привязан.", buttons=get_menu_buttons(role))
         return
         
     if text.startswith("/vk "):
-        # Для ВК мы сохраняем ID группы (например, 12345678)
-        vk_id = text.replace("/vk ", "").strip()
-        update_user_field(current_user, "vk_channel", vk_id)
-        await reply_to_message(chat_id, message_id, "✅ VK привязан!", buttons=BACK_BUTTON)
+        raw_vk = text.replace("/vk ", "").strip()
+        vk_digits = ''.join(filter(str.isdigit, raw_vk))
+        if not vk_digits:
+            await reply_to_message(chat_id, message_id, "❌ Неверный формат. Отправь `/vk 240076206` или ссылку.", buttons=BACK_BUTTON)
+            return
+        update_user_field(current_user, "vk_channel", vk_digits)
+        await reply_to_message(chat_id, message_id, f"✅ VK привязан! (ID: {vk_digits})", buttons=get_menu_buttons(role))
         return
-    # ==========================================
 
-    # --- ДИАЛОГ (Если это не команда) ---
-    # Используем личную ИИ, если она включена, иначе стандартную
+    # --- ДИАЛОГ ---
     system_prompt = data.get("ai_prompt") if data.get("ai_mode") == "ai" else f"{MAXIM_PERSONA}\nОтвечай кратко."
     ans = await generate_text(text, system_prompt)
-    
-    # Сохраняем историю
     save_chat_message(chat_id, "user", text)
     save_chat_message(chat_id, "assistant", ans)
-    
-    await reply_to_message(chat_id, message_id, ans, buttons=BACK_BUTTON)
+    await reply_to_message(chat_id, message_id, ans, buttons=get_menu_buttons(role))
