@@ -13,6 +13,7 @@ async def publish_post(username: str, topic: str = None):
     channel_id = user_data.get("channel_id")
     tg_channel = user_data.get("tg_channel")
     vk_channel = user_data.get("vk_channel")
+    user_goal = user_data.get("goal") or "набрать много подписчиков"
     
     if not channel_id and not tg_channel and not vk_channel:
         return "❌ У вас не привязан ни один канал."
@@ -22,19 +23,18 @@ async def publish_post(username: str, topic: str = None):
         with open("ads.txt", "r", encoding="utf-8") as f:
             ads_text = "\n\n---\n" + f.read()
 
-    # Если это команда /promt (вирусный пост для привлечения подписчиков)
     if topic and "ВИРУСНЫЙ" in topic:
         prompt = (
-            "Напиши максимально вирусный, цепляющий пост. "
+            f"Твоя глобальная цель: {user_goal}. "
+            "Напиши максимально вирусный, цепляющий пост, который поможет достичь этой цели. "
             "Используй интригующий заголовок, неожиданные факты или провокационный вопрос. "
             "В конце ОБЯЗАТЕЛЬНО добавь мощный призыв подписаться на этот канал (например: 'Подписывайся, тут будет жарко! 🔥'). "
             "Используй эмодзи и хэштеги для охватов."
         )
     else:
-        # Обычный пост или пост по заданной теме
         prompt = f"Напиши пост на тему: {topic}" if topic else "Напиши пост о твоих мыслях и проектах."
         
-    system_prompt = f"{MAXIM_PERSONA}\n\nТы — гениальный SMM-менеджер, твоя цель — чтобы пост собрал много лайков и репостов."
+    system_prompt = f"{MAXIM_PERSONA}\n\nТы — гениальный SMM-менеджер. Твоя цель: {user_goal}."
     
     text = await generate_text(prompt, system_prompt)
     final_post = text + ads_text 
