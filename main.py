@@ -13,7 +13,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 PROCESSED_DONATIONS = set()
 
-# 👇 Карта памяти: user_id -> chat_id
+# 👇 КАРТА ПАМЯТИ
 USER_TO_CHAT = {}
 
 async def poll_max_updates():
@@ -38,7 +38,6 @@ async def poll_max_updates():
                             text = msg.get("body", {}).get("text", "")
                             message_id = str(msg.get("body", {}).get("mid"))
                             
-                            # Запоминаем связь
                             if chat_id and chat_id != "None" and user_id and user_id != "None":
                                 USER_TO_CHAT[user_id] = chat_id
                                 
@@ -49,7 +48,6 @@ async def poll_max_updates():
                             cb = update.get("callback", {})
                             user_id = str(cb.get("user", {}).get("user_id"))
                             
-                            # Ищем chat_id в сообщении или в памяти
                             chat_id = None
                             if "message" in cb and cb["message"]:
                                 chat_id = str(cb["message"].get("recipient", {}).get("chat_id"))
@@ -105,7 +103,6 @@ async def scheduled_autopost():
                     today = user_local_time.strftime("%Y-%m-%d")
                     
                     if user_local_time >= user_local_time.replace(hour=h, minute=m, second=0, microsecond=0) and posted.get(key) != today:
-                        # Берем тему по умолчанию из базы (если есть) или задаем общую
                         default_theme = data.get("theme") or "Полезный пост о технологиях"
                         text, img_url = await generate_post_content(user, default_theme)
                         if not text.startswith("❌"):
