@@ -3,7 +3,6 @@ from datetime import datetime
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from py_http_mcp_server import McpServer, Param
-
 from config import MAX_BOT_TOKEN, MAX_API_URL, DONATTY_TOKEN, CHANNEL_ID
 from handlers.autopilot import publish_post
 from handlers.chat_bot import handle_user_message
@@ -22,34 +21,23 @@ async def poll_max_updates():
                 params = {"timeout": 30}
                 if marker: params["marker"] = marker
                 resp = await client.get(f"{MAX_API_URL}/updates", headers={"Authorization": MAX_BOT_TOKEN}, params=params)
-                
                 if resp.status_code == 200:
                     data = resp.json()
                     updates = data.get("updates", [])
                     marker = data.get("marker", marker)
-                    
                     for update in updates:
-                        # 1. Обычные сообщения
                         if update.get("update_type") == "message_created":
                             msg = update.get("message", {})
                             chat_id = str(msg.get("recipient", {}).get("chat_id"))
                             text = msg.get("body", {}).get("text", "")
                             message_id = str(msg.get("body", {}).get("mid"))
-                            if text and chat_id: 
-                                await handle_user_message(chat_id, message_id, text)
-                                
-                        # 2. Нажатия на кнопки (callbacks)
+                            if text and chat_id: await handle_user_message(chat_id, message_id, text)
                         elif update.get("update_type") == "message_callback":
                             cb = update.get("callback", {})
-                            # В MAX API chat_id берется из получателя сообщения
                             chat_id = str(cb.get("message", {}).get("recipient", {}).get("chat_id"))
-                            payload = cb.get("payload", "") # Твой callback_data
+                            payload = cb.get("payload", "")
                             msg_id = str(cb.get("message", {}).get("body", {}).get("mid"))
-                            
-                            if payload and chat_id and chat_id != "None": 
-                                # Передаем payload как callback_data
-                                await handle_user_message(chat_id, msg_id, "", callback_data=payload)
-                                
+                            if payload and chat_id: await handle_user_message(chat_id, msg_id, "", callback_data=payload)
         except httpx.ReadTimeout: pass
         except Exception as e:
             logger.error(f"❌ POLL Error: {e}")
@@ -101,12 +89,10 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 mcp = McpServer(server_name="ai-blogger", instructions="AI Bot")
-
 @mcp.tool(name="post_to_max")
 async def post_to_max(text: str = Param(description="Текст")) -> str:
     await send_message(CHANNEL_ID, text)
     return "OK"
-
 mcp.mount(app)
 
 @app.get("/")
