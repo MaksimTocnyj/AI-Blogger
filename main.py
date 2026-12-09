@@ -1,10 +1,10 @@
 import httpx, asyncio, logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from py_http_mcp_server import McpServer, Param
 from config import MAX_BOT_TOKEN, MAX_API_URL, DONATTY_TOKEN, CHANNEL_ID
-from handlers.autopilot import publish_post
+from handlers.autopilot import execute_publish # Изменили импорт
 from handlers.chat_bot import handle_user_message
 from database import init_db, add_paid_time, get_all_active_users, get_user_data
 from services.max_service import send_message
@@ -63,14 +63,26 @@ async def scheduled_autopost():
     while True:
         now = datetime.now()
         for user in get_all_active_users():
-            times = (get_user_data(user).get("posting_time") or "09:00,12:00,18:00").split(",")
+            data = get_user_data(user)
+            times = (data.get("posting_time") or "09:00,12:00,18:00").split(",")
+            tz_offset = int(data.get("timezone") or 3) # По умолчанию МСК (UTC+3)
+            
+            # Переводим время сервера (UTC) в локальное время пользователя
+            user_local_time = now + timedelta(hours=tz_offset)
+            
             for t in times:
                 try:
                     h, m = map(int, t.strip().split(":"))
                     key = f"{user}_{t.strip()}"
-                    today = now.strftime("%Y-%m-%d")
-                    if now >= now.replace(hour=h, minute=m, second=0, microsecond=0) and posted.get(key) != today:
-                        await publish_post(user)
+                    today = user_local_time.strftime("%Y-%m-%d")
+                    
+                    # Если локальное время юзера совпало или прошло, и мы сегодня не постили
+                    if user_local_time >= user_local_time.replace(hour=h, minute=m, second=0, microsecond=0) and posted.get(key) != today:
+                        # Для автопостинга используем генерацию без предпросмотра
+                        from handlers.autopilot import generate_post_content
+                        text, img_url = await generate_post_content(user)
+                        if not text.startswith("❌"):
+                            await execute_publish(user, text, img_url)
                         posted[key] = today
                 except: pass
         await asyncio.sleep(30)
@@ -89,10 +101,12 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 mcp = McpServer(server_name="ai-blogger", instructions="AI Bot")
+
 @mcp.tool(name="post_to_max")
 async def post_to_max(text: str = Param(description="Текст")) -> str:
     await send_message(CHANNEL_ID, text)
     return "OK"
+
 mcp.mount(app)
 
 @app.get("/")
