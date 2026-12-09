@@ -1,52 +1,19 @@
-import httpx
-import logging
+import httpx, logging
 from config import MAX_API_URL, MAX_BOT_TOKEN
-
 logger = logging.getLogger(__name__)
 
-def build_keyboard(buttons: list):
+def build_keyboard(buttons):
     if not buttons: return None
-    formatted_buttons = []
-    for row in buttons:
-        formatted_row = []
-        for btn in row:
-            formatted_row.append({
-                "type": "callback",
-                "text": btn["text"],
-                "payload": btn["callback_data"]
-            })
-        formatted_buttons.append(formatted_row)
-    return {
-        "attachments": [{
-            "type": "inline_keyboard",
-            "payload": {"buttons": formatted_buttons}
-        }]
-    }
+    kb = [[{"type": "callback", "text": b["text"], "payload": b["callback_data"]} for b in row] for row in buttons]
+    return {"attachments": [{"type": "inline_keyboard", "payload": {"buttons": kb}}]}
 
-async def send_message(chat_id: str, text: str, buttons: list = None):
-    # 👇 ИСПРАВЛЕНИЕ: chat_id теперь передается в URL (query parameter)
-    url = f"{MAX_API_URL}/messages?chat_id={chat_id}"
-    headers = {"Authorization": MAX_BOT_TOKEN}
-    
-    # В теле передаем только текст и вложения (кнопки)
+async def send_message(chat_id, text, buttons=None):
     payload = {"text": text}
-    
-    kb = build_keyboard(buttons)
-    if kb: 
-        payload.update(kb)
-
+    if buttons: payload.update(build_keyboard(buttons))
     try:
         async with httpx.AsyncClient(verify=False) as client:
-            resp = await client.post(url, headers=headers, json=payload, timeout=15.0)
-            
-            if resp.status_code == 200:
-                return resp.json()
-            else:
-                logger.error(f"❌ MAX API Ошибка {resp.status_code}: {resp.text}")
-                return {}
-    except Exception as e:
-        logger.error(f"❌ MAX API Исключение: {e}")
-        return {}
+            await client.post(f"{MAX_API_URL}/messages?chat_id={chat_id}", headers={"Authorization": MAX_BOT_TOKEN}, json=payload)
+    except Exception as e: logger.error(f"MAX Error: {e}")
 
-async def reply_to_message(chat_id: str, message_id: str, text: str, buttons: list = None):
+async def reply_to_message(chat_id, message_id, text, buttons=None):
     return await send_message(chat_id, text, buttons)
