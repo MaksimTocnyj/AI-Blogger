@@ -34,15 +34,18 @@ async def poll_max_updates():
                             chat_id = str(msg.get("recipient", {}).get("chat_id"))
                             text = msg.get("body", {}).get("text", "")
                             message_id = str(msg.get("body", {}).get("mid"))
-                            if text and chat_id: await handle_user_message(chat_id, message_id, text)
+                            if text and chat_id: 
+                                await handle_user_message(chat_id, message_id, text)
                                 
                         elif update.get("update_type") == "message_callback":
-                            # Обработка нажатий на кнопки
                             cb = update.get("callback", {})
-                            chat_id = str(cb.get("user", {}).get("user_id"))
-                            payload = cb.get("payload", "") # Это наш callback_data
+                            # 👇 ИСПРАВЛЕНИЕ: Берем chat_id из самого сообщения, на которое нажали кнопку
+                            chat_id = str(cb.get("message", {}).get("recipient", {}).get("chat_id"))
+                            payload = cb.get("payload", "")
                             msg_id = str(cb.get("message", {}).get("body", {}).get("mid"))
-                            if payload and chat_id: await handle_user_message(chat_id, msg_id, "", callback_data=payload)
+                            
+                            if payload and chat_id and chat_id != "None": 
+                                await handle_user_message(chat_id, msg_id, "", callback_data=payload)
                                 
         except httpx.ReadTimeout: pass
         except Exception as e:
@@ -95,10 +98,13 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 mcp = McpServer(server_name="ai-blogger", instructions="AI Bot")
+
 @mcp.tool(name="post_to_max")
 async def post_to_max(text: str = Param(description="Текст")) -> str:
     await send_message(CHANNEL_ID, text)
     return "OK"
+
 mcp.mount(app)
+
 @app.get("/")
 async def health(): return {"status": "ok"}
