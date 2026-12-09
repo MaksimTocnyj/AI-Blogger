@@ -7,21 +7,23 @@ from services.vk_service import send_vk_post
 from persona import MAXIM_PERSONA
 
 async def generate_post_content(username, topic=None):
-    """Генерирует текст и картинку."""
+    # 👇 ЗАЩИТА ОТ ПУСТОЙ ТЕМЫ (чтобы не постить вопросы ИИ в канал)
+    if not topic or str(topic).lower() in ["none", "null", "пусто", ""]:
+        return "❌ Ошибка: Вы не указали тему для поста.", ""
+
     if not check_subscription(username): 
         return "❌ Подписка истекла.", ""
         
     data = get_user_data(username)
     goal = data.get("goal") or "набрать подписчиков"
     
-    prompt = f"Цель: {goal}. Напиши вирусный пост." if topic and "ВИРУСНЫЙ" in topic else f"Напиши пост: {topic}"
+    prompt = f"Цель: {goal}. Напиши вирусный пост." if "ВИРУСНЫЙ" in str(topic) else f"Напиши пост: {topic}"
     text = await generate_text(prompt, f"{MAXIM_PERSONA}\nТы SMM-гений.")
     
     img_url = f"https://image.pollinations.ai/prompt/{urllib.parse.quote(str(topic) + ' technology')}?width=1024&nologo=true"
     return text, img_url
 
 async def execute_publish(username, text, img_url):
-    """Публикует в MAX, TG и VK."""
     data = get_user_data(username)
     channel_id = data.get("channel_id")
     tg_channel = data.get("tg_channel")
@@ -35,29 +37,14 @@ async def execute_publish(username, text, img_url):
     final_post = f"🖼️ [Картинка]({img_url})\n\n{text}{ads_text}"
     success = False
     
-    # 1. Отправка в MAX
     if channel_id: 
-        try: 
-            await send_message(channel_id, final_post)
-            log_post(final_post)
-            success = True
-        except Exception as e: 
-            print(f"MAX Err: {e}")
-            
-    # 2. Отправка в Telegram
+        try: await send_message(channel_id, final_post); log_post(final_post); success = True
+        except Exception as e: print(f"MAX Err: {e}")
     if tg_channel: 
-        try: 
-            await send_telegram_message(tg_channel, final_post)
-            success = True
-        except Exception as e: 
-            print(f"TG Err: {e}")
-            
-    # 3. Отправка в VK
+        try: await send_telegram_message(tg_channel, final_post); success = True
+        except Exception as e: print(f"TG Err: {e}")
     if vk_channel: 
-        try: 
-            await send_vk_post(vk_channel, f"{text}{ads_text}")
-            success = True
-        except Exception as e: 
-            print(f"VK Err: {e}")
+        try: await send_vk_post(vk_channel, f"{text}{ads_text}"); success = True
+        except Exception as e: print(f"VK Err: {e}")
 
     return success
