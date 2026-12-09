@@ -19,14 +19,14 @@ def init_db():
             vk_channel TEXT,
             role TEXT DEFAULT 'user',
             theme TEXT,
-            goal TEXT, -- НОВАЯ КОЛОНКА ДЛЯ ЦЕЛИ
+            goal TEXT,
             posting_time TEXT DEFAULT '09:00,12:00,18:00',
             trial_end TEXT,
             paid_until TEXT,
             created_at TEXT
         )
     ''')
-    # Миграция старых баз
+    # Безопасная миграция для старых баз
     for col, col_type in [("paid_until", "TEXT"), ("tg_channel", "TEXT"), ("vk_channel", "TEXT"), 
                           ("role", "TEXT DEFAULT 'user'"), ("theme", "TEXT"), ("goal", "TEXT"),
                           ("posting_time", "TEXT DEFAULT '09:00,12:00,18:00'")]:
@@ -44,7 +44,7 @@ def ensure_owner_exists():
     username = "maksimkhmelev"
     password = "Maks2708!"
     max_channel = "-77672041969890"
-    tg_channel = "@your_tg_channel" 
+    tg_channel = "@your_tg_channel" # ВПИШИ СВОЙ ТГ-КАНАЛ
     
     cursor.execute("SELECT username FROM users WHERE username = ?", (username,))
     if not cursor.fetchone():
@@ -85,7 +85,6 @@ def check_user(username: str, password: str) -> bool:
 def get_user_data(username: str) -> dict:
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    # Добавили goal в SELECT
     cursor.execute("SELECT channel_id, tg_channel, vk_channel, role, theme, goal, posting_time, trial_end, paid_until FROM users WHERE username = ?", (username,))
     row = cursor.fetchone()
     conn.close()
@@ -141,7 +140,7 @@ def get_all_active_users():
     conn.close()
     return [r[0] for r in rows]
 
-# Статистика
+# Статистика и история
 def load_stats() -> dict:
     if os.path.exists(STATS_FILE):
         with open(STATS_FILE, "r", encoding="utf-8") as f: return json.load(f)
