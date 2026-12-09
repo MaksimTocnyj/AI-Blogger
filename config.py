@@ -15,5 +15,8 @@ MAXSTAT_ENDPOINT = "https://maxstat.ru/api/mcp"
 DONATTY_TOKEN = os.environ.get("DONATTY_TOKEN")
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN")
 
+# 👇 НОВОЕ: Токен для VK
+VK_TOKEN = os.environ.get("VK_TOKEN") 
+
 STATS_FILE = "stats.json"
 CHAT_HISTORY_FILE = "chat_history.json"
