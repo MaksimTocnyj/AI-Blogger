@@ -5,7 +5,6 @@ from config import MAX_API_URL, MAX_BOT_TOKEN
 logger = logging.getLogger(__name__)
 
 def build_keyboard(buttons: list):
-    """Формирует структуру инлайн-клавиатуры для MAX API"""
     if not buttons: return None
     formatted_buttons = []
     for row in buttons:
@@ -33,7 +32,8 @@ async def send_message(chat_id: str, text: str, buttons: list = None):
     if kb: payload.update(kb)
 
     try:
-        async with httpx.AsyncClient() as client:
+        # 👇 ГЛАВНОЕ ИСПРАВЛЕНИЕ: Добавлен verify=False
+        async with httpx.AsyncClient(verify=False) as client:
             resp = await client.post(url, headers=headers, json=payload, timeout=15.0)
             return resp.json() if resp.status_code == 200 else {}
     except Exception as e:
