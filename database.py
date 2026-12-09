@@ -19,15 +19,17 @@ def init_db():
             vk_channel TEXT,
             role TEXT DEFAULT 'user',
             theme TEXT,
+            goal TEXT, -- НОВАЯ КОЛОНКА ДЛЯ ЦЕЛИ
             posting_time TEXT DEFAULT '09:00,12:00,18:00',
             trial_end TEXT,
             paid_until TEXT,
             created_at TEXT
         )
     ''')
-    # Безопасная миграция для старых баз
+    # Миграция старых баз
     for col, col_type in [("paid_until", "TEXT"), ("tg_channel", "TEXT"), ("vk_channel", "TEXT"), 
-                          ("role", "TEXT DEFAULT 'user'"), ("theme", "TEXT"), ("posting_time", "TEXT DEFAULT '09:00,12:00,18:00'")]:
+                          ("role", "TEXT DEFAULT 'user'"), ("theme", "TEXT"), ("goal", "TEXT"),
+                          ("posting_time", "TEXT DEFAULT '09:00,12:00,18:00'")]:
         try:
             cursor.execute(f"ALTER TABLE users ADD COLUMN {col} {col_type}")
         except sqlite3.OperationalError:
@@ -42,7 +44,7 @@ def ensure_owner_exists():
     username = "maksimkhmelev"
     password = "Maks2708!"
     max_channel = "-77672041969890"
-    tg_channel = "@your_tg_channel" # ВПИШИ СВОЙ ТГ-КАНАЛ
+    tg_channel = "@your_tg_channel" 
     
     cursor.execute("SELECT username FROM users WHERE username = ?", (username,))
     if not cursor.fetchone():
@@ -83,14 +85,15 @@ def check_user(username: str, password: str) -> bool:
 def get_user_data(username: str) -> dict:
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    cursor.execute("SELECT channel_id, tg_channel, vk_channel, role, theme, posting_time, trial_end, paid_until FROM users WHERE username = ?", (username,))
+    # Добавили goal в SELECT
+    cursor.execute("SELECT channel_id, tg_channel, vk_channel, role, theme, goal, posting_time, trial_end, paid_until FROM users WHERE username = ?", (username,))
     row = cursor.fetchone()
     conn.close()
     if row:
         return {
             "channel_id": row[0], "tg_channel": row[1], "vk_channel": row[2],
-            "role": row[3], "theme": row[4], "posting_time": row[5],
-            "trial_end": row[6], "paid_until": row[7]
+            "role": row[3], "theme": row[4], "goal": row[5], "posting_time": row[6],
+            "trial_end": row[7], "paid_until": row[8]
         }
     return {}
 
