@@ -24,20 +24,28 @@ def build_keyboard(buttons: list):
     }
 
 async def send_message(chat_id: str, text: str, buttons: list = None):
-    url = f"{MAX_API_URL}/messages"
+    # 👇 ИСПРАВЛЕНИЕ: chat_id теперь передается в URL (query parameter)
+    url = f"{MAX_API_URL}/messages?chat_id={chat_id}"
     headers = {"Authorization": MAX_BOT_TOKEN}
-    payload = {"chat_id": chat_id, "text": text}
+    
+    # В теле передаем только текст и вложения (кнопки)
+    payload = {"text": text}
     
     kb = build_keyboard(buttons)
-    if kb: payload.update(kb)
+    if kb: 
+        payload.update(kb)
 
     try:
-        # 👇 ГЛАВНОЕ ИСПРАВЛЕНИЕ: Добавлен verify=False
         async with httpx.AsyncClient(verify=False) as client:
             resp = await client.post(url, headers=headers, json=payload, timeout=15.0)
-            return resp.json() if resp.status_code == 200 else {}
+            
+            if resp.status_code == 200:
+                return resp.json()
+            else:
+                logger.error(f"❌ MAX API Ошибка {resp.status_code}: {resp.text}")
+                return {}
     except Exception as e:
-        logger.error(f"❌ MAX API: {e}")
+        logger.error(f"❌ MAX API Исключение: {e}")
         return {}
 
 async def reply_to_message(chat_id: str, message_id: str, text: str, buttons: list = None):
