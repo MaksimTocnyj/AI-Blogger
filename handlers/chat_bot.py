@@ -6,6 +6,7 @@ from services.max_service import reply_to_message, send_message
 from handlers.autopilot import generate_post_content, execute_publish
 from persona import MAXIM_PERSONA
 from database import *
+from config import OWNER_CHAT_ID # 👈 Импортируем ID
 
 active_sessions = {}
 pending_posts = {} 
@@ -86,7 +87,6 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
     state = data.get("state") or ""
     is_owner = (role == "owner")
 
-    # 👇 Если это команда, сбрасываем состояние
     if text.startswith("/"):
         update_user_field(current_user, "state", "")
         state = ""
@@ -115,8 +115,11 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
         update_user_field(current_user, "state", "")
         create_support_ticket(current_user, chat_id, text)
         await reply_to_message(chat_id, message_id, "✅ Обращение отправлено! Мы скоро ответим.", buttons=get_owner_menu() if is_owner else get_user_menu())
-        try: await send_message(OWNER_USERNAME, f"🆘 Новый тикет от @{current_user}:\n\n{text}\n\nЗайди в /tickets, чтобы ответить.")
-        except: pass
+        try: 
+            # 👇 ОТПРАВЛЯЕМ НА OWNER_CHAT_ID (числовой ID) вместо логина
+            await send_message(OWNER_CHAT_ID, f"🆘 Новый тикет от @{current_user}:\n\n{text}\n\nЗайди в /tickets, чтобы ответить.")
+        except Exception as e: 
+            print(f"Ошибка уведомления: {e}")
         return
 
     if state == "waiting_for_broadcast" and is_owner:
@@ -151,7 +154,8 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
         update_user_field(current_user, "state", "")
         create_ad_request(current_user, text)
         await reply_to_message(chat_id, message_id, "✅ Заявка на рекламу отправлена!", buttons=get_owner_menu() if is_owner else get_user_menu())
-        try: await send_message(OWNER_USERNAME, f"🔔 Заявка на рекламу от @{current_user}:\n\n{text}\n\nЗайди в /moderate")
+        try: 
+            await send_message(OWNER_CHAT_ID, f"🔔 Заявка на рекламу от @{current_user}:\n\n{text}\n\nЗайди в /moderate")
         except: pass
         return
         
