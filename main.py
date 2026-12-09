@@ -29,6 +29,7 @@ async def poll_max_updates():
                     marker = data.get("marker", marker)
                     
                     for update in updates:
+                        # 1. Обычные сообщения
                         if update.get("update_type") == "message_created":
                             msg = update.get("message", {})
                             chat_id = str(msg.get("recipient", {}).get("chat_id"))
@@ -37,14 +38,16 @@ async def poll_max_updates():
                             if text and chat_id: 
                                 await handle_user_message(chat_id, message_id, text)
                                 
+                        # 2. Нажатия на кнопки (callbacks)
                         elif update.get("update_type") == "message_callback":
                             cb = update.get("callback", {})
-                            # 👇 ИСПРАВЛЕНИЕ: Берем chat_id из самого сообщения, на которое нажали кнопку
+                            # В MAX API chat_id берется из получателя сообщения
                             chat_id = str(cb.get("message", {}).get("recipient", {}).get("chat_id"))
-                            payload = cb.get("payload", "")
+                            payload = cb.get("payload", "") # Твой callback_data
                             msg_id = str(cb.get("message", {}).get("body", {}).get("mid"))
                             
                             if payload and chat_id and chat_id != "None": 
+                                # Передаем payload как callback_data
                                 await handle_user_message(chat_id, msg_id, "", callback_data=payload)
                                 
         except httpx.ReadTimeout: pass
