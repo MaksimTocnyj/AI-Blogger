@@ -41,7 +41,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
 
     # --- ДОСТУПНО ВСЕМ ---
     if text.lower() == "/info":
-        await reply_to_message(chat_id, message_id, "🤖 **AI-Blogger** — авто-ведение каналов.\n10₽/день.")
+        await reply_to_message(chat_id, message_id, "🤖 **AI-Blogger** — авто-ведение каналов.\n10₽/день.\nЦель: Миллион подписчиков!")
         return
 
     if text.startswith("/newblogger "):
@@ -62,7 +62,9 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
         return
 
     if not current_user:
-        # Если не авторизован и не команда — просто болтаем
+        if text.lower() in ["/pay", "/admin", "/promt"]:
+            await reply_to_message(chat_id, message_id, "⚠️ Вы не авторизованы! Войдите: `/blogger логин пароль`")
+            return
         ans = await generate_text(text, MAXIM_PERSONA)
         await reply_to_message(chat_id, message_id, ans)
         return
@@ -94,22 +96,18 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
 
     # 3. НАСТРОЙКИ PRO
     if text.startswith("/theme "):
-        if not has_pro: 
-            await reply_to_message(chat_id, message_id, "❌ Требуется PRO.")
-            return
+        if not has_pro: return await reply_to_message(chat_id, message_id, "❌ Требуется PRO.")
         update_user_field(current_user, "theme", text.replace("/theme ", "").strip())
         await reply_to_message(chat_id, message_id, "✅ Тема установлена.")
         return
 
     if text.startswith("/time "):
-        if not has_pro:
-            await reply_to_message(chat_id, message_id, "❌ Требуется PRO.")
-            return
+        if not has_pro: return await reply_to_message(chat_id, message_id, "❌ Требуется PRO.")
         update_user_field(current_user, "posting_time", text.replace("/time ", "").strip())
         await reply_to_message(chat_id, message_id, "✅ Время постинга обновлено.")
         return
 
-    # 4. ОПЛАТА (ТУТ ВСТАВЛЕНА ТВОЯ ССЫЛКА)
+    # 4. ОПЛАТА
     if text.lower() == "/pay":
         await reply_to_message(chat_id, message_id, 
             "💳 **Оплата AI-Blogger**\n\n"
@@ -141,23 +139,40 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             "`/theme [тема]` - тема по умолчанию\n"
             "`/time 09:00,18:00` - время постов\n"
             "`/post` - сделать пост\n"
+            "`/promt` - 🚀 **ВИРУСНЫЙ ПОСТ ДЛЯ НАБОРА ПОДПИСЧИКОВ**\n"
             "`/stat` - статистика\n"
             "`/pay` - оплата"
         )
         return
 
-    # 7. ПОСТ ВРУЧНУЮ
+    # 7. ВИРУСНЫЙ ПОСТ /promt (Задача: миллион подписчиков)
+    if text.lower() == "/promt":
+        if role not in ["owner", "admin"] and not has_pro:
+            await reply_to_message(chat_id, message_id, "❌ Требуется PRO или права администратора.")
+            return
+            
+        await reply_to_message(chat_id, message_id, "🚀 **Запускаю вирусную генерацию!**\nИИ пишет пост, нацеленный на привлечение подписчиков...")
+        
+        # Передаем специальный маркер "ВИРУСНЫЙ", чтобы autopilot.py понял, что нужен Call-To-Action
+        res = await publish_post(current_user, "ВИРУСНЫЙ ПОСТ ДЛЯ ПРИВЛЕЧЕНИЯ ПОДПИСЧИКОВ")
+        
+        if res.startswith("❌"):
+            await reply_to_message(chat_id, message_id, res)
+        else:
+            await reply_to_message(chat_id, message_id, f"✅ Пост-магнит опубликован!\n\nНачало:\n{res[:150]}...")
+        return
+
+    # 8. ПОСТ ВРУЧНУЮ /post
     if text.startswith("/post"):
         topic = text.replace("/post", "").strip() or None
-        if not has_pro:
-            await reply_to_message(chat_id, message_id, "❌ Требуется PRO.")
-            return
+        if not has_pro: return await reply_to_message(chat_id, message_id, "❌ Требуется PRO.")
+        
         await reply_to_message(chat_id, message_id, "⏳ Генерирую...")
         res = await publish_post(current_user, topic)
         await reply_to_message(chat_id, message_id, res if res.startswith("❌") else f"✅ Опубликовано!\n{res[:100]}...")
         return
 
-    # 8. GigaChat РОУТЕР (умное понимание)
+    # 9. GigaChat РОУТЕР
     if has_pro:
         intent = await ai_router(text)
         if intent["action"] == "post":
@@ -166,7 +181,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             await reply_to_message(chat_id, message_id, res if res.startswith("❌") else f"✅ Опубликовано!\n{res[:100]}...")
             return
 
-    # 9. ОБЫЧНЫЙ ДИАЛОГ
+    # 10. ОБЫЧНЫЙ ДИАЛОГ
     history = load_chat_history(chat_id)
     context = "\n".join([f"{m['role']}: {m['content']}" for m in history[-10:]])
     ans = await generate_text(f"Контекст:\n{context}\n\nПользователь: {text}", f"{MAXIM_PERSONA}\nОтвечай дружелюбно.")
