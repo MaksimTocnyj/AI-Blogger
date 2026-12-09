@@ -13,10 +13,7 @@ DONATTY_TOKEN = os.environ.get("DONATTY_TOKEN")
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN")
 VK_TOKEN = os.environ.get("VK_TOKEN")
 
-STATS_FILE = "stats.json"
-CHAT_HISTORY_FILE = "chat_history.json"
-
-# --- Другие соцсети (Заглушки) ---
+# --- Заглушки для других соцсетей ---
 INSTAGRAM_TOKEN = os.environ.get("INSTAGRAM_TOKEN")
 YOUTUBE_TOKEN = os.environ.get("YOUTUBE_TOKEN")
 TWITTER_BEARER_TOKEN = os.environ.get("TWITTER_BEARER_TOKEN")
@@ -25,3 +22,6 @@ OK_ACCESS_TOKEN = os.environ.get("OK_ACCESS_TOKEN")
 OK_APP_KEY = os.environ.get("OK_APP_KEY")
 PINTEREST_TOKEN = os.environ.get("PINTEREST_TOKEN")
 LINKEDIN_TOKEN = os.environ.get("LINKEDIN_TOKEN")
+
+STATS_FILE = "stats.json"
+CHAT_HISTORY_FILE = "chat_history.json"
