@@ -1,28 +1,44 @@
 import httpx
-from config import MAX_BOT_TOKEN, MAX_API_URL
+import logging
+from config import MAX_API_URL, MAX_BOT_TOKEN
 
-async def send_message(chat_id: int | str, text: str) -> dict:
-    # ДОБАВЛЕНО verify=False
-    async with httpx.AsyncClient(verify=False) as client:
-        resp = await client.post(
-            f"{MAX_API_URL}/messages",
-            headers={"Authorization": MAX_BOT_TOKEN},
-            params={"chat_id": chat_id},
-            json={"text": text},
-            timeout=15.0,
-        )
-        resp.raise_for_status()
-        return resp.json()
+logger = logging.getLogger(__name__)
 
-async def reply_to_message(chat_id: int | str, message_id: str, text: str) -> dict:
-    # ДОБАВЛЕНО verify=False
-    async with httpx.AsyncClient(verify=False) as client:
-        resp = await client.post(
-            f"{MAX_API_URL}/messages",
-            headers={"Authorization": MAX_BOT_TOKEN},
-            params={"chat_id": chat_id},
-            json={"text": text, "link": {"type": "reply", "mid": message_id}},
-            timeout=15.0,
-        )
-        resp.raise_for_status()
-        return resp.json()
+def build_keyboard(buttons: list):
+    """Формирует структуру инлайн-клавиатуры для MAX API"""
+    if not buttons: return None
+    formatted_buttons = []
+    for row in buttons:
+        formatted_row = []
+        for btn in row:
+            formatted_row.append({
+                "type": "callback",
+                "text": btn["text"],
+                "payload": btn["callback_data"]
+            })
+        formatted_buttons.append(formatted_row)
+    return {
+        "attachments": [{
+            "type": "inline_keyboard",
+            "payload": {"buttons": formatted_buttons}
+        }]
+    }
+
+async def send_message(chat_id: str, text: str, buttons: list = None):
+    url = f"{MAX_API_URL}/messages"
+    headers = {"Authorization": MAX_BOT_TOKEN}
+    payload = {"chat_id": chat_id, "text": text}
+    
+    kb = build_keyboard(buttons)
+    if kb: payload.update(kb)
+
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(url, headers=headers, json=payload, timeout=15.0)
+            return resp.json() if resp.status_code == 200 else {}
+    except Exception as e:
+        logger.error(f"❌ MAX API: {e}")
+        return {}
+
+async def reply_to_message(chat_id: str, message_id: str, text: str, buttons: list = None):
+    return await send_message(chat_id, text, buttons)
