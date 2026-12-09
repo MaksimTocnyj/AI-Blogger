@@ -13,6 +13,9 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 PROCESSED_DONATIONS = set()
 
+# 👇 КАРТА ПАМЯТИ: user_id -> chat_id
+USER_TO_CHAT = {}
+
 async def poll_max_updates():
     marker = None
     while True:
@@ -21,34 +24,53 @@ async def poll_max_updates():
                 params = {"timeout": 30}
                 if marker: params["marker"] = marker
                 resp = await client.get(f"{MAX_API_URL}/updates", headers={"Authorization": MAX_BOT_TOKEN}, params=params)
+                
                 if resp.status_code == 200:
                     data = resp.json()
                     updates = data.get("updates", [])
                     marker = data.get("marker", marker)
+                    
                     for update in updates:
                         # 1. Обычные сообщения
                         if update.get("update_type") == "message_created":
                             msg = update.get("message", {})
                             chat_id = str(msg.get("recipient", {}).get("chat_id"))
+                            user_id = str(msg.get("sender", {}).get("user_id"))
                             text = msg.get("body", {}).get("text", "")
                             message_id = str(msg.get("body", {}).get("mid"))
+                            
+                            # Запоминаем связку
+                            if chat_id and chat_id != "None" and user_id and user_id != "None":
+                                USER_TO_CHAT[user_id] = chat_id
+                                
                             if text and chat_id and chat_id != "None": 
                                 await handle_user_message(chat_id, message_id, text)
                                 
-                        # 2. Нажатия на кнопки (ИСПРАВЛЕНО)
+                        # 2. Нажатия на кнопки
                         elif update.get("update_type") == "message_callback":
                             cb = update.get("callback", {})
-                            chat_id = None
-                            if "message" in cb:
-                                chat_id = cb["message"].get("recipient", {}).get("chat_id")
-                            if not chat_id:
-                                chat_id = cb.get("user", {}).get("user_id")
-                                
-                            payload = cb.get("payload", "")
-                            msg_id = str(cb.get("message", {}).get("body", {}).get("mid", "0"))
+                            user_id = str(cb.get("user", {}).get("user_id"))
                             
-                            if payload and chat_id and str(chat_id) != "None": 
-                                await handle_user_message(str(chat_id), msg_id, callback_data=payload)
+                            # Пытаемся достать chat_id из сообщения
+                            chat_id = None
+                            if "message" in cb and cb["message"]:
+                                chat_id = str(cb["message"].get("recipient", {}).get("chat_id"))
+                            
+                            # Если chat_id не пришел, берем его из нашей карты памяти
+                            if (not chat_id or chat_id == "None") and user_id in USER_TO_CHAT:
+                                chat_id = USER_TO_CHAT[user_id]
+                                
+                            # Если вообще ничего не нашли, используем user_id (может выдать 404, но попытка не пытка)
+                            if not chat_id or chat_id == "None":
+                                chat_id = user_id
+
+                            payload = cb.get("payload", "")
+                            msg_id = "0"
+                            if "message" in cb and cb["message"]:
+                                msg_id = str(cb["message"].get("body", {}).get("mid", "0"))
+                            
+                            if payload and chat_id and chat_id != "None": 
+                                await handle_user_message(chat_id, msg_id, callback_data=payload)
                                 
         except httpx.ReadTimeout: pass
         except Exception as e:
@@ -79,11 +101,13 @@ async def scheduled_autopost():
             times = (data.get("posting_time") or "09:00,12:00,18:00").split(",")
             tz_offset = int(data.get("timezone") or 3)
             user_local_time = now + timedelta(hours=tz_offset)
+            
             for t in times:
                 try:
                     h, m = map(int, t.strip().split(":"))
                     key = f"{user}_{t.strip()}"
                     today = user_local_time.strftime("%Y-%m-%d")
+                    
                     if user_local_time >= user_local_time.replace(hour=h, minute=m, second=0, microsecond=0) and posted.get(key) != today:
                         text, img_url = await generate_post_content(user)
                         if not text.startswith("❌"):
