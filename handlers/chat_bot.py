@@ -8,7 +8,7 @@ from persona import MAXIM_PERSONA
 from database import *
 
 active_sessions = {}
-pending_posts = {} # Временное хранилище сгенерированных постов {chat_id: (text, img_url)}
+pending_posts = {} # {chat_id: {"text": ..., "img": ..., "topic": ...}}
 OWNER_USERNAME = "maksimkhmelev"
 
 def get_owner_menu():
@@ -16,7 +16,7 @@ def get_owner_menu():
         [{"text": "✍️ Создать пост", "callback_data": "/post"}],
         [{"text": "🧠 Max AI", "callback_data": "/ai"}, {"text": "🤖 GigaChat", "callback_data": "/giga"}],
         [{"text": "⚙️ Обучить Max AI", "callback_data": "/train"}, {"text": "📈 SMM", "callback_data": "/smm"}],
-        [{"text": "🎯 Цель", "callback_data": "/goal"}, {"text": "🕒 Время", "callback_data": "/time"}],
+        [{"text": "🎯 Цель", "callback_data": "/goal"}, {"text": "🕒 Время", "callback_data": "/time"}, {"text": "🌍 Часовой пояс", "callback_data": "/timezone"}],
         [{"text": "🔗 Привязать каналы", "callback_data": "/bind"}],
         [{"text": "📊 Статистика", "callback_data": "/stat"}, {"text": "📢 Реклама", "callback_data": "/buyads"}],
         [{"text": "🆘 Поддержка", "callback_data": "/support"}, {"text": "📣 Рассылка", "callback_data": "/broadcast"}],
@@ -32,10 +32,7 @@ def get_user_menu():
 
 BACK_BUTTON = [[{"text": "⬅️ В меню", "callback_data": "/menu"}]]
 BIND_MENU = [[{"text": "MAX", "callback_data": "/bind_max"}, {"text": "TG", "callback_data": "/bind_tg"}, {"text": "VK", "callback_data": "/bind_vk"}], BACK_BUTTON]
-PREVIEW_BUTTONS = [
-    [{"text": "✅ Опубликовать", "callback_data": "/approve_post"}, {"text": "🔄 Перегенерировать", "callback_data": "/regen_post"}],
-    BACK_BUTTON
-]
+PREVIEW_BUTTONS = [[{"text": "✅ Опубликовать", "callback_data": "/approve_post"}, {"text": "🔄 Перегенерировать", "callback_data": "/regen_post"}], BACK_BUTTON]
 
 def extract_username(url):
     if "t.me/" in url or "max.ru/" in url: return "@" + url.split("/")[-1].split("?")[0].strip().replace("@", "")
@@ -72,20 +69,15 @@ async def handle_user_message(chat_id, message_id, user_text, callback_data=None
     role, state = data.get("role", "user"), data.get("state")
     is_owner = (role == "owner")
 
-    # --- ОБРАБОТКА СОСТОЯНИЙ (ОЖИДАНИЕ ВВОДА) ---
+    # --- СОСТОЯНИЯ ОЖИДАНИЯ ---
     if state == "waiting_for_topic":
         update_user_field(current_user, "state", "")
         await reply_to_message(chat_id, message_id, "⏳ Генерирую предпросмотр...")
-        
-        # Генерируем, но не публикуем
         gen_text, img_url = await generate_post_content(current_user, text)
         if gen_text.startswith("❌"):
             await reply_to_message(chat_id, message_id, gen_text, buttons=get_owner_menu() if is_owner else get_user_menu())
             return
-            
         pending_posts[chat_id] = {"text": gen_text, "img": img_url, "topic": text}
-        
-        # Показываем предпросмотр
         preview_msg = f"🖼️ [Картинка]({img_url})\n\n{gen_text}\n\n---\n**Это предпросмотр. Публикуем?**"
         await reply_to_message(chat_id, message_id, preview_msg, buttons=PREVIEW_BUTTONS)
         return
@@ -99,9 +91,9 @@ async def handle_user_message(chat_id, message_id, user_text, callback_data=None
         
     if state == "waiting_for_support":
         update_user_field(current_user, "state", "")
-        create_support_ticket(current_user, text)
-        await reply_to_message(chat_id, message_id, "✅ Твое обращение отправлено в поддержку! Мы скоро ответим.", buttons=get_owner_menu() if is_owner else get_user_menu())
-        try: await send_message(OWNER_USERNAME, f"🆘 Новый тикет от @{current_user}:\n\n{text}\n\nОтветить: /tickets")
+        create_support_ticket(current_user, chat_id, text) # Передаем chat_id
+        await reply_to_message(chat_id, message_id, "✅ Обращение отправлено! Мы скоро ответим.", buttons=get_owner_menu() if is_owner else get_user_menu())
+        try: await send_message(OWNER_USERNAME, f"🆘 Новый тикет от @{current_user}:\n\n{text}\n\nЗайди в /tickets, чтобы ответить.")
         except: pass
         return
 
@@ -114,49 +106,102 @@ async def handle_user_message(chat_id, message_id, user_text, callback_data=None
             except: pass
         await reply_to_message(chat_id, message_id, f"✅ Рассылка завершена. Отправлено {count} юзерам.", buttons=get_owner_menu())
         return
-
-    # --- ДЕЙСТВИЯ С ПОСТОМ ---
-    if text == "/approve_post":
-        if chat_id in pending_posts:
-            post_data = pending_posts[chat_id]
-            await reply_to_message(chat_id, message_id, "⏳ Публикую во все каналы...")
-            success = await execute_publish(current_user, post_data["text"], post_data["img"])
-            if success:
-                await reply_to_message(chat_id, message_id, "✅ Пост успешно опубликован!", buttons=get_owner_menu() if is_owner else get_user_menu())
-            else:
-                await reply_to_message(chat_id, message_id, "❌ Ошибка публикации (каналы не привязаны или бот не админ).", buttons=get_owner_menu() if is_owner else get_user_menu())
-            del pending_posts[chat_id]
+        
+    if state == "waiting_for_timezone":
+        update_user_field(current_user, "state", "")
+        update_user_field(current_user, "timezone", text)
+        await reply_to_message(chat_id, message_id, f"🌍 Часовой пояс обновлен (UTC+{text})", buttons=get_owner_menu())
         return
         
-    if text == "/regen_post":
-        if chat_id in pending_posts:
-            topic = pending_posts[chat_id]["topic"]
-            await reply_to_message(chat_id, message_id, "🔄 Перегенерирую...")
-            gen_text, img_url = await generate_post_content(current_user, topic)
-            pending_posts[chat_id] = {"text": gen_text, "img": img_url, "topic": topic}
-            await reply_to_message(chat_id, message_id, f"🖼️ [Картинка]({img_url})\n\n{gen_text}\n\n---\n**Это предпросмотр. Публикуем?**", buttons=PREVIEW_BUTTONS)
+    if state == "waiting_for_goal":
+        update_user_field(current_user, "state", "")
+        update_user_field(current_user, "goal", text)
+        await reply_to_message(chat_id, message_id, f"🎯 Цель: {text}", buttons=get_owner_menu())
+        return
+        
+    if state == "waiting_for_time":
+        update_user_field(current_user, "state", "")
+        update_user_field(current_user, "posting_time", text)
+        await reply_to_message(chat_id, message_id, f"🕒 Время: {text}", buttons=get_owner_menu())
+        return
+        
+    if state.startswith("waiting_for_bind_"):
+        platform = state.split("_")[-1]
+        update_user_field(current_user, "state", "")
+        if platform == "vk":
+            clean_id = ''.join(filter(str.isdigit, text))
+            update_user_field(current_user, "vk_channel", clean_id)
+            await reply_to_message(chat_id, message_id, f"✅ VK привязан! ID: {clean_id}", buttons=get_owner_menu())
+        else:
+            channel = extract_username(text)
+            update_user_field(current_user, "channel_id" if platform=="max" else "tg_channel", channel)
+            await reply_to_message(chat_id, message_id, f"✅ {platform.upper()} привязан!", buttons=get_owner_menu())
         return
 
-    # --- ВЫЗОВ КОМАНД ---
+    # --- ОТВЕТ НА ТИКЕТ ---
+    if state.startswith("waiting_for_ticket_reply_"):
+        t_id = int(state.split("_")[-1])
+        update_user_field(current_user, "state", "")
+        
+        tickets = get_open_support_tickets()
+        target_chat_id = None
+        for t in tickets:
+            if t[0] == t_id: target_chat_id = t[2]
+        
+        if target_chat_id:
+            await send_message(target_chat_id, f"📩 **Ответ от поддержки (тикет #{t_id}):**\n\n{text}")
+            close_support_ticket(t_id)
+            await reply_to_message(chat_id, message_id, "✅ Ответ отправлен, тикет закрыт!", buttons=get_owner_menu())
+        else:
+            await reply_to_message(chat_id, message_id, "❌ Ошибка: тикет не найден.", buttons=get_owner_menu())
+        return
+
+    # --- ДЕЙСТВИЯ С ПОСТОМ ---
+    if text == "/approve_post" and chat_id in pending_posts:
+        post_data = pending_posts[chat_id]
+        await reply_to_message(chat_id, message_id, "⏳ Публикую...")
+        success = await execute_publish(current_user, post_data["text"], post_data["img"])
+        msg = "✅ Пост успешно опубликован!" if success else "❌ Ошибка (каналы не привязаны или бот не админ)."
+        await reply_to_message(chat_id, message_id, msg, buttons=get_owner_menu() if is_owner else get_user_menu())
+        del pending_posts[chat_id]
+        return
+        
+    if text == "/regen_post" and chat_id in pending_posts:
+        topic = pending_posts[chat_id]["topic"]
+        await reply_to_message(chat_id, message_id, "🔄 Перегенерирую...")
+        gen_text, img_url = await generate_post_content(current_user, topic)
+        pending_posts[chat_id] = {"text": gen_text, "img": img_url, "topic": topic}
+        await reply_to_message(chat_id, message_id, f"🖼️ [Картинка]({img_url})\n\n{gen_text}\n\n---\n**Публикуем?**", buttons=PREVIEW_BUTTONS)
+        return
+
+    # --- КОМАНДЫ ---
     if text == "/post":
         update_user_field(current_user, "state", "waiting_for_topic")
         await reply_to_message(chat_id, message_id, "✍️ Напиши тему поста:", buttons=BACK_BUTTON)
         return
     if text == "/support":
         update_user_field(current_user, "state", "waiting_for_support")
-        await reply_to_message(chat_id, message_id, "🆘 Опиши свою проблему или вопрос одним сообщением:", buttons=BACK_BUTTON)
+        await reply_to_message(chat_id, message_id, "🆘 Опиши проблему одним сообщением:", buttons=BACK_BUTTON)
         return
     if text == "/broadcast" and is_owner:
         update_user_field(current_user, "state", "waiting_for_broadcast")
-        await reply_to_message(chat_id, message_id, "📣 Напиши текст для рассылки ВСЕМ пользователям бота:", buttons=BACK_BUTTON)
+        await reply_to_message(chat_id, message_id, "📣 Напиши текст для рассылки ВСЕМ:", buttons=BACK_BUTTON)
         return
+        
     if text == "/tickets" and is_owner:
         tickets = get_open_support_tickets()
-        if not tickets: return await reply_to_message(chat_id, message_id, "📭 Открытых тикетов нет.", buttons=get_owner_menu())
-        for t_id, user, msg in tickets:
-            btns = [[{"text": "✅ Закрыть тикет", "callback_data": f"/close_ticket_{t_id}"}]]
+        if not tickets: return await reply_to_message(chat_id, message_id, "📭 Тикетов нет.", buttons=get_owner_menu())
+        for t_id, user, u_chat, msg in tickets:
+            btns = [[{"text": "💬 Ответить", "callback_data": f"/reply_ticket_{t_id}"}, {"text": "❌ Закрыть", "callback_data": f"/close_ticket_{t_id}"}]]
             await reply_to_message(chat_id, message_id, f"🆘 Тикет #{t_id} от @{user}:\n\n{msg}", buttons=btns)
         return
+        
+    if text.startswith("/reply_ticket_") and is_owner:
+        t_id = text.split("_")[-1]
+        update_user_field(current_user, "state", f"waiting_for_ticket_reply_{t_id}")
+        await reply_to_message(chat_id, message_id, f"✍️ Напиши ответ для тикета #{t_id}:", buttons=BACK_BUTTON)
+        return
+        
     if text.startswith("/close_ticket_") and is_owner:
         close_support_ticket(int(text.split("_")[-1]))
         await reply_to_message(chat_id, message_id, "✅ Тикет закрыт.", buttons=get_owner_menu())
@@ -167,7 +212,12 @@ async def handle_user_message(chat_id, message_id, user_text, callback_data=None
         return
     if text == "/stat":
         stats = load_stats()
-        await reply_to_message(chat_id, message_id, f"📊 Постов сгенерировано: {stats.get('total_posts', 0)}", buttons=BACK_BUTTON)
+        await reply_to_message(chat_id, message_id, f"📊 Постов: {stats.get('total_posts', 0)}", buttons=BACK_BUTTON)
+        return
+        
+    if text == "/timezone":
+        update_user_field(current_user, "state", "waiting_for_timezone")
+        await reply_to_message(chat_id, message_id, "🌍 Напиши свой часовой пояс относительно UTC (например: `3` для Москвы, `5` для Екатеринбурга):", buttons=BACK_BUTTON)
         return
 
     # --- ДИАЛОГ ---
@@ -175,7 +225,6 @@ async def handle_user_message(chat_id, message_id, user_text, callback_data=None
         ans = await generate_max_ai_response(current_user, text)
     else:
         ans = await generate_text(text, f"{MAXIM_PERSONA}\nОтвечай кратко.")
-    
     save_chat_message(chat_id, "user", text)
     save_chat_message(chat_id, "assistant", ans)
     await reply_to_message(chat_id, message_id, ans, buttons=get_owner_menu() if is_owner else get_user_menu())
