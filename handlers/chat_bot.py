@@ -39,7 +39,6 @@ def extract_username(url):
     return url if url.startswith(("@", "-")) else "@" + url
 
 async def handle_user_message(chat_id: str, message_id: str, user_text: str = None, callback_data: str = None):
-    # Защита от пустых сообщений
     if not chat_id or str(chat_id) == "None": return
     text = callback_data if callback_data else (user_text or "").strip()
     if not text: return
@@ -72,7 +71,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
 
     # --- ЗАЩИТА ОТ НЕАВТОРИЗОВАННЫХ ---
     if not current_user:
-        if text.startswith("/"): # Если это команда, но юзер не авторизован
+        if text.startswith("/"):
             await reply_to_message(chat_id, message_id, "⚠️ Вы не авторизованы или сессия сброшена.\nВойдите снова: `/blogger логин пароль`")
             return
         ans = await generate_text(text, MAXIM_PERSONA)
@@ -82,7 +81,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
     # --- АВТОРИЗОВАННЫЕ ---
     data = get_user_data(current_user)
     role = data.get("role", "user")
-    state = data.get("state") or "" # Защита от None
+    state = data.get("state") or ""
     is_owner = (role == "owner")
 
     # --- МАШИНА СОСТОЯНИЙ ---
