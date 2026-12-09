@@ -62,7 +62,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
         return
 
     if not current_user:
-        if text.lower() in ["/pay", "/admin", "/promt"]:
+        if text.lower() in ["/pay", "/admin", "/promt", "/goal"]:
             await reply_to_message(chat_id, message_id, "⚠️ Вы не авторизованы! Войдите: `/blogger логин пароль`")
             return
         ans = await generate_text(text, MAXIM_PERSONA)
@@ -107,6 +107,16 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
         await reply_to_message(chat_id, message_id, "✅ Время постинга обновлено.")
         return
 
+    # 3.1 УСТАНОВКА ГЛОБАЛЬНОЙ ЦЕЛИ (PRO)
+    if text.startswith("/goal "):
+        if not has_pro and role not in ["owner", "admin"]:
+            await reply_to_message(chat_id, message_id, "❌ Требуется PRO.")
+            return
+        goal_text = text.replace("/goal ", "").strip()
+        update_user_field(current_user, "goal", goal_text)
+        await reply_to_message(chat_id, message_id, f"🎯 **Глобальная цель установлена:**\n{goal_text}\n\nТеперь команда `/promt` будет генерировать посты для её достижения!")
+        return
+
     # 4. ОПЛАТА
     if text.lower() == "/pay":
         await reply_to_message(chat_id, message_id, 
@@ -138,14 +148,15 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             "`/telegram ссылка` - привязать TG\n"
             "`/theme [тема]` - тема по умолчанию\n"
             "`/time 09:00,18:00` - время постов\n"
+            "`/goal 1000000` - 🎯 **твоя цель**\n"
             "`/post` - сделать пост\n"
-            "`/promt` - 🚀 **ВИРУСНЫЙ ПОСТ ДЛЯ НАБОРА ПОДПИСЧИКОВ**\n"
+            "`/promt` - 🚀 **ВИРУСНЫЙ ПОСТ**\n"
             "`/stat` - статистика\n"
             "`/pay` - оплата"
         )
         return
 
-    # 7. ВИРУСНЫЙ ПОСТ /promt (Задача: миллион подписчиков)
+    # 7. ВИРУСНЫЙ ПОСТ /promt
     if text.lower() == "/promt":
         if role not in ["owner", "admin"] and not has_pro:
             await reply_to_message(chat_id, message_id, "❌ Требуется PRO или права администратора.")
@@ -153,7 +164,6 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str):
             
         await reply_to_message(chat_id, message_id, "🚀 **Запускаю вирусную генерацию!**\nИИ пишет пост, нацеленный на привлечение подписчиков...")
         
-        # Передаем специальный маркер "ВИРУСНЫЙ", чтобы autopilot.py понял, что нужен Call-To-Action
         res = await publish_post(current_user, "ВИРУСНЫЙ ПОСТ ДЛЯ ПРИВЛЕЧЕНИЯ ПОДПИСЧИКОВ")
         
         if res.startswith("❌"):
