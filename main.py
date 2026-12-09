@@ -9,7 +9,7 @@ from py_http_mcp_server import McpServer, Param
 from config import MAX_BOT_TOKEN, MAX_API_URL, CHANNEL_ID, DONATTY_TOKEN
 from handlers.autopilot import publish_post
 from handlers.chat_bot import handle_user_message
-from database import init_db, load_stats, add_paid_time
+from database import init_db, load_stats, add_paid_time, get_all_active_users, get_user_data
 from services.analytics import get_full_analytics
 from services.max_service import send_message
 
@@ -20,130 +20,103 @@ PROCESSED_DONATIONS = set()
 
 async def poll_max_updates():
     marker = None
-    logger.info("🔄 [POLL] Цикл опроса MAX запущен")
     while True:
         try:
             async with httpx.AsyncClient(verify=False, timeout=40.0) as client:
                 params = {"timeout": 30}
                 if marker: params["marker"] = marker
-                
                 resp = await client.get(f"{MAX_API_URL}/updates", headers={"Authorization": MAX_BOT_TOKEN}, params=params)
                 
                 if resp.status_code == 200:
                     data = resp.json()
                     updates = data.get("updates", [])
                     marker = data.get("marker", marker)
-                    
                     for update in updates:
                         if update.get("update_type") == "message_created":
                             msg = update.get("message", {})
                             chat_id = str(msg.get("recipient", {}).get("chat_id"))
                             text = msg.get("body", {}).get("text", "")
                             message_id = str(msg.get("body", {}).get("mid"))
-                            
-                            if text and chat_id and chat_id != "None":
+                            if text and chat_id: 
                                 await handle_user_message(chat_id, message_id, text)
-                        elif update.get("update_type") == "bot_started":
-                            chat_id = str(update.get("chat_id"))
-                            if chat_id and chat_id != "None":
-                                await send_message(chat_id, "Привет! Я ИИ-ассистент. Задай мне любой вопрос! 🤖")
-                else:
-                    await asyncio.sleep(2)
-        except httpx.ReadTimeout:
-            pass
+        except httpx.ReadTimeout: pass
         except Exception as e:
             logger.error(f"❌ [POLL] Ошибка: {e}")
             await asyncio.sleep(5)
 
 async def poll_donatty_donations():
-    logger.info("💰 [DONATTY] Цикл опроса донатов запущен...")
     url = "https://api.donatty.com/v1/donations?limit=10&moderation=PASSED,NONE"
     headers = {"Authorization": f"Bearer {DONATTY_TOKEN}"}
-    
     while True:
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.get(url, headers=headers)
                 if resp.status_code == 200:
-                    data = resp.json()
-                    for donation in data.get("items", []):
-                        donation_id = donation.get("id")
-                        if donation_id in PROCESSED_DONATIONS: continue
-                            
+                    for donation in resp.json().get("items", []):
+                        if donation.get("id") in PROCESSED_DONATIONS: continue
                         amount = float(donation.get("amount", {}).get("value", "0"))
                         message = donation.get("message", "").strip()
-                        
                         if message:
-                            logger.info(f"💰 [DONATTY] Донат {amount}₽. Логин: '{message}'")
-                            try:
-                                add_paid_time(message, amount)
-                                logger.info(f"✅ [DONATTY] Начислено {amount/10} дней пользователю {message}")
-                            except Exception as e:
-                                logger.error(f"❌ [DONATTY] Ошибка начисления: {e}")
-                        
-                        PROCESSED_DONATIONS.add(donation_id)
-                elif resp.status_code in (401, 403):
-                    logger.error(f"❌ [DONATTY] Ошибка токена.")
-        except Exception as e:
-            logger.error(f"❌ [DONATTY] Ошибка: {e}")
-        await asyncio.sleep(5)
+                            try: add_paid_time(message, amount)
+                            except Exception as e: logger.error(f"❌ [DONATTY]: {e}")
+                        PROCESSED_DONATIONS.add(donation.get("id"))
+        except Exception as e: logger.error(f"❌ [DONATTY] Ошибка: {e}")
+        await asyncio.sleep(10)
 
 async def scheduled_autopost():
-    logger.info("⏰ [SCHEDULER] Планировщик запущен (09:00, 12:00, 18:00)")
-    posted_times = set()
+    logger.info("⏰ [SCHEDULER] Запущен...")
+    posted_minutes = set()
     
     while True:
         now = datetime.now()
-        time_key = now.strftime("%Y-%m-%d %H:00")
+        current_time = now.strftime("%H:%M")
+        minute_key = now.strftime("%Y-%m-%d %H:%M")
         
-        if now.hour in (9, 12, 18) and now.minute == 0:
-            if time_key not in posted_times:
-                logger.info(f"⏰ [SCHEDULER] Наступило {now.hour}:00. Запускаем...")
-                try:
-                    text = await publish_post(username="maksimkhmelev")
-                    if text.startswith("❌"):
-                        logger.error(f"❌ [SCHEDULER] {text}")
-                    else:
-                        logger.info(f"✅ [SCHEDULER] Пост опубликован!")
-                    posted_times.add(time_key)
-                except Exception as e:
-                    logger.error(f"❌ [SCHEDULER] Ошибка: {e}")
-                    
-        if now.hour == 0 and now.minute == 0:
-            posted_times.clear()
+        if minute_key not in posted_minutes:
+            users = get_all_active_users()
+            for username in users:
+                data = get_user_data(username)
+                posting_time = data.get("posting_time") or "09:00,12:00,18:00"
+                
+                # Проверяем, есть ли текущее время в настройках юзера
+                if current_time in posting_time.split(","):
+                    logger.info(f"⏰ Постинг для {username}")
+                    try:
+                        await publish_post(username)
+                    except Exception as e:
+                        logger.error(f"❌ Ошибка постинга {username}: {e}")
+            
+            posted_minutes.add(minute_key)
+            
+        if now.hour == 0 and now.minute == 0: 
+            posted_minutes.clear()
             
         await asyncio.sleep(30)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    logger.info("🗄️ [STARTUP] База данных готова.")
+    logger.info("🗄️ [STARTUP] БД готова.")
     
     async with httpx.AsyncClient(verify=False) as client:
-        try:
-            await client.delete(f"{MAX_API_URL}/subscriptions", headers={"Authorization": MAX_BOT_TOKEN}, params={"url": "https://ai-blogger-bmik.onrender.com/webhook/max"})
+        try: await client.delete(f"{MAX_API_URL}/subscriptions", headers={"Authorization": MAX_BOT_TOKEN}, params={"url": "https://ai-blogger-bmik.onrender.com/webhook/max"})
         except: pass
     
-    task_max = asyncio.create_task(poll_max_updates())
-    task_donatty = asyncio.create_task(poll_donatty_donations())
-    task_scheduler = asyncio.create_task(scheduled_autopost())
+    task1 = asyncio.create_task(poll_max_updates())
+    task2 = asyncio.create_task(poll_donatty_donations())
+    task3 = asyncio.create_task(scheduled_autopost())
     
-    logger.info("🚀 [STARTUP] Сервер готов к работе.")
     yield
-    
-    logger.info("🛑 [SHUTDOWN] Останавливаем сервер...")
-    task_max.cancel()
-    task_donatty.cancel()
-    task_scheduler.cancel()
+    task1.cancel(); task2.cancel(); task3.cancel()
 
 app = FastAPI(lifespan=lifespan)
-mcp = McpServer(server_name="ai-blogger-mcp", instructions="Инструмент для работы с каналом MAX.")
+mcp = McpServer(server_name="ai-blogger-mcp", instructions="Инструмент для MAX.")
 
-@mcp.tool(name="post_to_max", description="Публикует текстовый пост в канал MAX.")
+@mcp.tool(name="post_to_max", description="Публикует текст в канал MAX.")
 async def post_to_max(text: str = Param(description="Текст поста")) -> str:
     try:
         await send_message(CHANNEL_ID, text)
-        return "Успех: Пост опубликован."
+        return "Успех."
     except Exception as e:
         return f"Ошибка: {e}"
 
@@ -154,17 +127,6 @@ async def health_check(): return {"status": "ok"}
 
 @app.get("/stats")
 async def stats(): return load_stats()
-
-@app.get("/analytics")
-async def analytics(): return await get_full_analytics()
-
-@app.get("/autopost")
-async def autopost():
-    try:
-        text = await publish_post(username="maksimkhmelev")
-        return {"status": "success", "generated_text": text}
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
 
 @app.post("/webhook/max")
 async def max_webhook_stub(request: Request): return {"status": "ok"}
