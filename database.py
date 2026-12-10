@@ -195,6 +195,15 @@ def get_or_create_max_user(max_user_id, display_name=""):
     finally:
         conn.close()
 
+def user_exists(username):
+    """Return whether a local account exists without attempting password verification."""
+    conn = sqlite3.connect(DB_FILE, timeout=30)
+    try:
+        return conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
 def check_user(username, password):
     conn = sqlite3.connect(DB_FILE, timeout=30)
     row = conn.execute("SELECT password_hash FROM users WHERE username = ?", (username,)).fetchone()
