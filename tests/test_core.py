@@ -68,6 +68,23 @@ class DatabaseCoreTests(unittest.TestCase):
             self.assertEqual(database.get_or_create_max_user("500"), owner_placeholder)
             self.assertEqual(database.get_user_data("legacy-owner-claim")["role"], "user")
 
+    def test_verified_legacy_owner_link_demotes_detached_placeholder(self):
+        with patch.dict(os.environ, {"OWNER_MAX_USER_ID": "501", "OWNER_USERNAME": ""}, clear=False):
+            owner_placeholder = database.get_or_create_max_user("501")
+            self.assertTrue(database.create_user("legacy-owner", "safe-password"))
+            import sqlite3
+            conn = sqlite3.connect(self.db_path)
+            try:
+                conn.execute("UPDATE users SET role='owner' WHERE username='legacy-owner'")
+                conn.commit()
+            finally:
+                conn.close()
+            self.assertTrue(database.link_legacy_user_to_max("legacy-owner", "501"))
+            self.assertEqual(database.get_user_data("legacy-owner")["role"], "owner")
+            self.assertEqual(database.get_user_data("legacy-owner")["max_user_id"], "501")
+            self.assertEqual(database.get_user_data(owner_placeholder)["role"], "user")
+            self.assertIsNone(database.get_user_data(owner_placeholder)["max_user_id"])
+
     def test_legacy_account_link_moves_only_unused_max_placeholder(self):
         self.assertTrue(database.create_user("legacy-user", "legacy-password"))
         self.assertTrue(database.link_legacy_user_to_max("legacy-user", "200"))
