@@ -210,6 +210,18 @@ class YooKassaAdapterTests(unittest.IsolatedAsyncioTestCase):
                 )
 
 
+class CommandAccessTests(unittest.TestCase):
+    def test_owner_commands_are_checked_with_arguments_and_bot_suffix(self):
+        from services.command_access import is_owner_only_command
+        self.assertTrue(is_owner_only_command("/finance"))
+        self.assertTrue(is_owner_only_command("/finance report"))
+        self.assertTrue(is_owner_only_command("/broadcast@ai_blogger всем привет"))
+        self.assertTrue(is_owner_only_command("/bind_tg @channel"))
+        self.assertTrue(is_owner_only_command("/approve_ad_123"))
+        self.assertFalse(is_owner_only_command("/bind_max"))
+        self.assertFalse(is_owner_only_command("/post"))
+        self.assertFalse(is_owner_only_command("обычное сообщение"))
+
 if __name__ == "__main__":
     unittest.main()
 
