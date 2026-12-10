@@ -107,16 +107,26 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
     if not text: return
 
     current_user = active_sessions.get(str(chat_id))
+    owner_chat_verified = bool(OWNER_CHAT_ID and str(chat_id) == str(OWNER_CHAT_ID).strip())
     if sender_user_id:
         current_user = get_or_create_max_user(sender_user_id)
         if current_user:
             active_sessions[str(chat_id)] = current_user
+        # OWNER_CHAT_ID is a private MAX dialog ID from the legacy config.
+        # Only a message arriving in that exact dialog may link the already
+        # existing owner account to the authenticated sender_user_id.
+        if owner_chat_verified:
+            claimed_owner = claim_existing_owner_for_max_user(sender_user_id)
+            if claimed_owner:
+                current_user = claimed_owner
+                active_sessions[str(chat_id)] = current_user
 
     # --- ДОСТУПНО ВСЕМ ---
     if text.lower() == "/whoami":
+        owner_status = "Владелец подтверждён по настроенному личному чату." if (current_user and get_user_data(current_user).get("role") == "owner") else "Права владельца пока не подтверждены."
         await reply_to_message(chat_id, message_id,
-            f"Ваш MAX user ID: `{sender_user_id or 'не получен'}`\n"
-            "Для выдачи прав владельца добавьте этот ID в Railway Variables → OWNER_MAX_USER_ID и перезапустите сервис.")
+            f"Ваш MAX user ID: `{sender_user_id or 'не получен'}`\n{owner_status}\n"
+            "Для ручной привязки используйте Railway Variables → OWNER_MAX_USER_ID.")
         return
 
     if text.lower() == "/start":
@@ -152,8 +162,9 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
         linked_max_id = str(account.get("max_user_id") or "")
         if account.get("role") == "owner":
             configured_owner_id = str(OWNER_MAX_USER_ID or "").strip()
-            if not sender_user_id or not configured_owner_id or str(sender_user_id) != configured_owner_id:
-                await reply_to_message(chat_id, message_id, "⛔ Вход в аккаунт владельца разрешён только с подтверждённого MAX ID. Проверь /whoami и настройку OWNER_MAX_USER_ID в Railway.", buttons=get_user_menu())
+            id_verified = bool(sender_user_id and configured_owner_id and str(sender_user_id) == configured_owner_id)
+            if not sender_user_id or not (id_verified or owner_chat_verified):
+                await reply_to_message(chat_id, message_id, "⛔ Вход в аккаунт владельца разрешён только с подтверждённого MAX ID или из настроенного личного чата владельца. Проверь /whoami и OWNER_CHAT_ID в Railway.", buttons=get_user_menu())
                 return
         if linked_max_id and sender_user_id and linked_max_id != str(sender_user_id):
             await reply_to_message(chat_id, message_id, "⛔ Этот аккаунт уже привязан к другому MAX-пользователю. Обратись в поддержку для восстановления доступа.", buttons=get_user_menu())
