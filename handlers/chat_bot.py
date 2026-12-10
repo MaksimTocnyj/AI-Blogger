@@ -8,9 +8,9 @@ from services.max_service import reply_to_message, send_message, get_bot_members
 from handlers.autopilot import generate_post_content, execute_publish
 from persona import MAXIM_PERSONA
 from database import *
-from config import OWNER_CHAT_ID, PAYMENT_URL
+from config import OWNER_CHAT_ID, OWNER_MAX_USER_ID, PAYMENT_URL
 from services.payment_gateway import create_checkout, is_configured as payment_is_configured
-from services.command_access import is_owner_only_command
+from services.command_access import is_owner_only_command, is_owner_only_state
 
 active_sessions = {}
 pending_posts = {} 
@@ -150,6 +150,11 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
             return
         account = get_user_data(login_name)
         linked_max_id = str(account.get("max_user_id") or "")
+        if account.get("role") == "owner":
+            configured_owner_id = str(OWNER_MAX_USER_ID or "").strip()
+            if not sender_user_id or not configured_owner_id or str(sender_user_id) != configured_owner_id:
+                await reply_to_message(chat_id, message_id, "⛔ Вход в аккаунт владельца разрешён только с подтверждённого MAX ID. Проверь /whoami и настройку OWNER_MAX_USER_ID в Railway.", buttons=get_user_menu())
+                return
         if linked_max_id and sender_user_id and linked_max_id != str(sender_user_id):
             await reply_to_message(chat_id, message_id, "⛔ Этот аккаунт уже привязан к другому MAX-пользователю. Обратись в поддержку для восстановления доступа.", buttons=get_user_menu())
             return
@@ -179,6 +184,10 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
     role = data.get("role", "user")
     state = data.get("state") or ""
     is_owner = (role == "owner")
+    if not is_owner and is_owner_only_state(state):
+        update_user_field(current_user, "state", "")
+        await reply_to_message(chat_id, message_id, "🔒 Незавершённое действие доступно только владельцу проекта. Состояние сброшено. Отправь /help для списка доступных команд.", buttons=get_user_menu())
+        return
 
     if text.startswith("/"):
         update_user_field(current_user, "state", "")
