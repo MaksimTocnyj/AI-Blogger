@@ -59,6 +59,19 @@ class DatabaseCoreTests(unittest.TestCase):
         self.assertFalse(database.link_legacy_user_to_max("legacy-user-3", "401"))
         self.assertEqual(database.get_or_create_max_user("401"), placeholder)
 
+    def test_legacy_account_link_moves_only_unused_max_placeholder(self):
+        self.assertTrue(database.create_user("legacy-user", "legacy-password"))
+        self.assertTrue(database.link_legacy_user_to_max("legacy-user", "200"))
+        self.assertEqual(database.get_user_data("legacy-user")["max_user_id"], "200")
+        self.assertIsNone(database.get_user_data(self.user)["max_user_id"])
+
+    def test_legacy_account_link_refuses_placeholder_with_custom_settings(self):
+        self.assertTrue(database.create_user("legacy-user", "legacy-password"))
+        database.update_user_field(self.user, "channel_theme", "Технологии")
+        self.assertFalse(database.link_legacy_user_to_max("legacy-user", "200"))
+        self.assertEqual(database.get_user_data(self.user)["max_user_id"], "200")
+        self.assertIsNone(database.get_user_data("legacy-user")["max_user_id"])
+
     def test_owner_role_is_not_granted_by_a_hardcoded_username(self):
         self.assertTrue(database.create_user("maksimkhmelev", "safe-test-password"))
         self.assertEqual(database.get_user_data("maksimkhmelev")["role"], "user")
