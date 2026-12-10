@@ -29,6 +29,13 @@ class DatabaseCoreTests(unittest.TestCase):
         self.assertEqual(database.get_user_data(self.user)["channel_id"], "555")
         self.assertEqual(database.get_user_data(self.owner)["autopilot_enabled"], 0)
 
+
+    def test_user_exists_distinguishes_missing_account_from_bad_password(self):
+        self.assertFalse(database.user_exists("missing-account"))
+        self.assertTrue(database.create_user("known-account", "correct-password"))
+        self.assertTrue(database.user_exists("known-account"))
+        self.assertFalse(database.check_user("known-account", "wrong-password"))
+
     def test_owner_role_is_not_granted_by_a_hardcoded_username(self):
         self.assertTrue(database.create_user("maksimkhmelev", "safe-test-password"))
         self.assertEqual(database.get_user_data("maksimkhmelev")["role"], "user")
