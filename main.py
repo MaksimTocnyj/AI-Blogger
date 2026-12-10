@@ -1,4 +1,5 @@
 import httpx, asyncio, logging, os, hashlib, json, hmac
+import certifi
 from datetime import datetime, timedelta, timezone
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException
@@ -89,7 +90,7 @@ async def poll_max_updates():
     marker = None
     while True:
         try:
-            async with httpx.AsyncClient(verify=True, timeout=40.0) as client:
+            async with httpx.AsyncClient(verify=certifi.where(), timeout=40.0) as client:
                 params = {"timeout": 30}
                 if marker: params["marker"] = marker
                 resp = await client.get(f"{MAX_API_URL}/updates", headers={"Authorization": MAX_BOT_TOKEN}, params=params)

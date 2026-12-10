@@ -3,6 +3,7 @@ import logging
 import asyncio
 from urllib.parse import urlsplit, parse_qs
 import httpx
+import certifi
 from config import MAX_API_URL, MAX_BOT_TOKEN
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ def build_keyboard(buttons):
 async def _request(method, path, *, params=None, json=None, timeout=30):
     if not MAX_BOT_TOKEN:
         raise RuntimeError("MAX_BOT_TOKEN is not configured")
-    async with httpx.AsyncClient(verify=True, timeout=timeout) as client:
+    async with httpx.AsyncClient(verify=certifi.where(), timeout=timeout) as client:
         response = await client.request(method, f"{MAX_API_URL}{path}", headers={"Authorization": MAX_BOT_TOKEN}, params=params, json=json)
         response.raise_for_status()
         body = response.json() if response.content else {}
@@ -48,7 +49,7 @@ async def upload_image_url(image_url, max_bytes=8 * 1024 * 1024):
         return None
     try:
         image_bytes = bytearray()
-        async with httpx.AsyncClient(verify=True, timeout=30.0, follow_redirects=False) as client:
+        async with httpx.AsyncClient(verify=certifi.where(), timeout=30.0, follow_redirects=False) as client:
             async with client.stream("GET", image_url, headers={"Accept": "image/*"}) as response:
                 response.raise_for_status()
                 content_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
@@ -77,7 +78,7 @@ async def upload_image_url(image_url, max_bytes=8 * 1024 * 1024):
             return None
 
         # The returned upload URL is a signed capability; do not forward the bot token to it.
-        async with httpx.AsyncClient(verify=True, timeout=60.0) as client:
+        async with httpx.AsyncClient(verify=certifi.where(), timeout=60.0) as client:
             uploaded = await client.post(
                 upload_url,
                 files={"data": (f"ai-blogger.{extension}", bytes(image_bytes), content_type)},
