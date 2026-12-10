@@ -58,7 +58,7 @@ def get_user_menu():
 
 def get_help_text(is_owner=False):
     user_commands = [
-        "/start — запуск", "/help — список команд", "/menu — открыть меню",
+        "/start — запуск", "/help — список команд", "/menu — открыть меню", "/whoami — показать мой MAX ID",
         "/account — мой аккаунт", "/plans — тарифы", "/pay — оплата",
         "/post — создать пост", "/preview_next — предложить следующий пост",
         "/autopilot — включить/остановить автопилот", "/autopilot_status — статус канала",
@@ -73,7 +73,7 @@ def get_help_text(is_owner=False):
         "/mode_swear — режим с матом по согласию", "/revoke_swear — отозвать согласие"
     ]
     owner_commands = [
-        "/whoami — показать MAX ID", "/finance — финансы проекта",
+        "/finance — финансы проекта",
         "/broadcast — рассылка пользователям", "/train — правила для AI",
         "/moderate — модерация рекламы", "/tickets — поддержка пользователей",
         "/bind, /bind_tg, /bind_vk — служебная привязка каналов",
