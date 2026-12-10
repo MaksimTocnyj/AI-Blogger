@@ -36,6 +36,22 @@ class DatabaseCoreTests(unittest.TestCase):
         self.assertTrue(database.user_exists("known-account"))
         self.assertFalse(database.check_user("known-account", "wrong-password"))
 
+    def test_legacy_account_can_claim_only_an_unused_max_placeholder(self):
+        placeholder = database.get_or_create_max_user("300")
+        self.assertTrue(database.create_user("legacy-user", "correct-password"))
+        self.assertTrue(database.link_legacy_user_to_max("legacy-user", "300"))
+        self.assertEqual(database.get_or_create_max_user("300"), "legacy-user")
+        self.assertIsNone(database.get_user_data(placeholder)["max_user_id"])
+        self.assertEqual(database.get_user_data("legacy-user")["max_user_id"], "300")
+
+    def test_legacy_account_cannot_take_over_max_identity_with_existing_data(self):
+        placeholder = database.get_or_create_max_user("400")
+        database.save_published_post(placeholder, "555", "Topic", "Published content")
+        self.assertTrue(database.create_user("legacy-user-2", "correct-password"))
+        self.assertFalse(database.link_legacy_user_to_max("legacy-user-2", "400"))
+        self.assertEqual(database.get_or_create_max_user("400"), placeholder)
+        self.assertIsNone(database.get_user_data("legacy-user-2")["max_user_id"])
+
     def test_owner_role_is_not_granted_by_a_hardcoded_username(self):
         self.assertTrue(database.create_user("maksimkhmelev", "safe-test-password"))
         self.assertEqual(database.get_user_data("maksimkhmelev")["role"], "user")
