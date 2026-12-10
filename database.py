@@ -224,7 +224,7 @@ def link_legacy_user_to_max(username, max_user_id):
     try:
         conn.execute("BEGIN IMMEDIATE")
         target = conn.execute(
-            "SELECT max_user_id, trial_end FROM users WHERE username=?", (username,)
+            "SELECT max_user_id, trial_end, role FROM users WHERE username=?", (username,)
         ).fetchone()
         if not target:
             conn.rollback()
@@ -246,6 +246,14 @@ def link_legacy_user_to_max(username, max_user_id):
             (max_user_id,),
         ).fetchone()
         if mapped and mapped[0] != username:
+            mapped_role = str(mapped[1] or "user")
+            target_role = str(target[2] or "user")
+            # An unused MAX owner placeholder must never promote an arbitrary
+            # legacy account to owner. The legacy account must already be the
+            # configured owner account; the handler separately verifies its MAX ID.
+            if mapped_role == "owner" and target_role != "owner":
+                conn.rollback()
+                return False
             (mapped_username, mapped_role, channel_id, tg_channel, vk_channel,
              autopilot_enabled, plan_code, paid_until, mapped_trial, theme, goal,
              ai_mode, ai_prompt, state, posting_time, timezone, profanity_consent,
@@ -280,9 +288,8 @@ def link_legacy_user_to_max(username, max_user_id):
             preserved_trial = max(target[1] or "", mapped_trial or "") or None
             conn.execute("UPDATE users SET max_user_id=NULL WHERE username=?", (mapped_username,))
             conn.execute(
-                "UPDATE users SET max_user_id=?, trial_end=COALESCE(?,trial_end), "
-                "role=CASE WHEN ?='owner' THEN 'owner' ELSE role END WHERE username=?",
-                (max_user_id, preserved_trial, mapped_role, username),
+                "UPDATE users SET max_user_id=?, trial_end=COALESCE(?,trial_end) WHERE username=?",
+                (max_user_id, preserved_trial, username),
             )
         else:
             conn.execute("UPDATE users SET max_user_id=? WHERE username=?", (max_user_id, username))
