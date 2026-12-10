@@ -30,6 +30,30 @@ class DatabaseCoreTests(unittest.TestCase):
         self.assertEqual(database.get_user_data(self.owner)["autopilot_enabled"], 0)
 
 
+    def test_private_owner_chat_can_link_only_the_existing_owner_account(self):
+        import sqlite3
+        # Clear the fixture owner's configured role so the test has exactly
+        # one legacy owner account to claim.
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE users SET role='user' WHERE username=?", (self.owner,))
+        self.assertTrue(database.create_user("legacy-owner", "safe-password"))
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE users SET role='owner' WHERE username='legacy-owner'")
+        placeholder = database.get_or_create_max_user("600")
+        self.assertEqual(database.get_user_data(placeholder)["role"], "user")
+        self.assertEqual(database.claim_existing_owner_for_max_user("600"), "legacy-owner")
+        self.assertEqual(database.get_user_data("legacy-owner")["max_user_id"], "600")
+        self.assertEqual(database.get_user_data("legacy-owner")["role"], "owner")
+        self.assertIsNone(database.get_user_data(placeholder)["max_user_id"])
+
+    def test_owner_claim_refuses_ambiguous_multiple_owner_accounts(self):
+        import sqlite3
+        self.assertTrue(database.create_user("legacy-owner-a", "safe-password"))
+        self.assertTrue(database.create_user("legacy-owner-b", "safe-password"))
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE users SET role='owner' WHERE username IN ('legacy-owner-a','legacy-owner-b')")
+        self.assertIsNone(database.claim_existing_owner_for_max_user("601"))
+
     def test_user_exists_distinguishes_missing_account_from_bad_password(self):
         self.assertFalse(database.user_exists("missing-account"))
         self.assertTrue(database.create_user("known-account", "correct-password"))
