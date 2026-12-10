@@ -23,3 +23,21 @@ def is_owner_only_command(text):
     return command in OWNER_ONLY_COMMANDS or any(
         command.startswith(prefix) for prefix in OWNER_ONLY_CALLBACK_PREFIXES
     )
+
+
+OWNER_ONLY_EXACT_STATES = frozenset({
+    "waiting_for_ai_rule",
+    "waiting_for_broadcast",
+    "waiting_for_bind_tg",
+    "waiting_for_bind_vk",
+})
+OWNER_ONLY_STATE_PREFIXES = ("waiting_for_ticket_reply_",)
+
+
+def is_owner_only_state(state):
+    """Protect persisted workflows even if the user's role/session changes."""
+    if not isinstance(state, str) or not state:
+        return False
+    return state in OWNER_ONLY_EXACT_STATES or any(
+        state.startswith(prefix) for prefix in OWNER_ONLY_STATE_PREFIXES
+    )
