@@ -81,6 +81,12 @@ class DatabaseCoreTests(unittest.TestCase):
         self.assertEqual(database.get_user_data(self.user)["max_user_id"], "200")
         self.assertIsNone(database.get_user_data("legacy-user")["max_user_id"])
 
+    def test_legacy_link_never_promotes_regular_account_from_owner_placeholder(self):
+        self.assertTrue(database.create_user("legacy-user", "legacy-password"))
+        self.assertFalse(database.link_legacy_user_to_max("legacy-user", "100"))
+        self.assertEqual(database.get_user_data("legacy-user")["role"], "user")
+        self.assertEqual(database.get_user_data(self.owner)["max_user_id"], "100")
+
     def test_owner_role_is_not_granted_by_a_hardcoded_username(self):
         self.assertTrue(database.create_user("maksimkhmelev", "safe-test-password"))
         self.assertEqual(database.get_user_data("maksimkhmelev")["role"], "user")
