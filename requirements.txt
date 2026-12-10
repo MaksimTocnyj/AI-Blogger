@@ -5,3 +5,4 @@ py-http-mcp-server
 gigachat
 maxo
 boto3
+certifi
