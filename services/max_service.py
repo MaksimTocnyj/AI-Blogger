@@ -4,9 +4,18 @@ import asyncio
 from urllib.parse import urlsplit, parse_qs
 import httpx
 import certifi
+import ssl
+import os
 from config import MAX_API_URL, MAX_BOT_TOKEN
 
 logger = logging.getLogger(__name__)
+
+# MAX API certificates are issued by the Russian Trusted CA, which is not
+# included in certifi. Trust that root only for MAX API connections.
+MAX_SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+MAX_SSL_CONTEXT.load_verify_locations(
+    cafile=os.path.join(os.path.dirname(os.path.dirname(__file__)), "certs", "russian_trusted_root_ca.pem")
+)
 
 
 def build_keyboard(buttons):
@@ -19,7 +28,7 @@ def build_keyboard(buttons):
 async def _request(method, path, *, params=None, json=None, timeout=30):
     if not MAX_BOT_TOKEN:
         raise RuntimeError("MAX_BOT_TOKEN is not configured")
-    async with httpx.AsyncClient(verify=certifi.where(), timeout=timeout) as client:
+    async with httpx.AsyncClient(verify=MAX_SSL_CONTEXT, timeout=timeout) as client:
         response = await client.request(method, f"{MAX_API_URL}{path}", headers={"Authorization": MAX_BOT_TOKEN}, params=params, json=json)
         response.raise_for_status()
         body = response.json() if response.content else {}
