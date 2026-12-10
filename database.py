@@ -204,6 +204,82 @@ def user_exists(username):
         conn.close()
 
 
+def link_legacy_user_to_max(username, max_user_id):
+    """Move an unused auto-created MAX placeholder onto a verified legacy account.
+
+    Never merge or discard an active MAX account. If the placeholder already has
+    channel, payment, publishing, support, or usage data, require manual support.
+    """
+    username = str(username or "").strip()
+    max_user_id = str(max_user_id or "").strip()
+    if not username or not max_user_id or max_user_id == "None":
+        return False
+
+    related_tables = (
+        "published_posts", "autopost_runs", "ai_usage", "support_tickets",
+        "ad_requests", "channel_objectives", "follower_snapshots",
+        "payment_events", "chat_messages",
+    )
+    conn = sqlite3.connect(DB_FILE, timeout=30)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        target = conn.execute(
+            "SELECT max_user_id, trial_end FROM users WHERE username=?", (username,)
+        ).fetchone()
+        if not target:
+            conn.rollback()
+            return False
+        if str(target[0] or "") == max_user_id:
+            conn.commit()
+            return True
+        if target[0]:
+            conn.rollback()
+            return False
+
+        mapped = conn.execute(
+            "SELECT username, role, channel_id, autopilot_enabled, plan_code, paid_until, trial_end "
+            "FROM users WHERE max_user_id=?", (max_user_id,)
+        ).fetchone()
+        if mapped and mapped[0] != username:
+            mapped_username, mapped_role, channel_id, autopilot_enabled, plan_code, paid_until, mapped_trial = mapped
+            has_existing_data = (
+                bool(channel_id) or bool(autopilot_enabled) or bool(paid_until)
+                or (plan_code or "free") != "free"
+            )
+            if not has_existing_data:
+                for table in related_tables:
+                    exists = conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+                    ).fetchone()
+                    if exists and conn.execute(
+                        f"SELECT 1 FROM {table} WHERE username=? LIMIT 1", (mapped_username,)
+                    ).fetchone():
+                        has_existing_data = True
+                        break
+            if has_existing_data:
+                conn.rollback()
+                return False
+
+            # Preserve the longer trial and any explicitly configured owner role.
+            preserved_trial = max(target[1] or "", mapped_trial or "") or None
+            promoted_role = "owner" if mapped_role == "owner" else target[0]
+            conn.execute("UPDATE users SET max_user_id=NULL WHERE username=?", (mapped_username,))
+            conn.execute(
+                "UPDATE users SET max_user_id=?, trial_end=COALESCE(?,trial_end), "
+                "role=CASE WHEN ?='owner' THEN 'owner' ELSE role END WHERE username=?",
+                (max_user_id, preserved_trial, mapped_role, username),
+            )
+        else:
+            conn.execute("UPDATE users SET max_user_id=? WHERE username=?", (max_user_id, username))
+        conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return False
+    finally:
+        conn.close()
+
+
 def check_user(username, password):
     conn = sqlite3.connect(DB_FILE, timeout=30)
     row = conn.execute("SELECT password_hash FROM users WHERE username = ?", (username,)).fetchone()
