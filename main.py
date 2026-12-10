@@ -12,7 +12,7 @@ from handlers.autopilot import generate_post_content, execute_publish
 from handlers.chat_bot import handle_user_message
 from services.ai_service import generate_assistant_response
 from database import init_db, add_paid_time, record_payment, get_subscription_plans, get_all_active_users, get_user_data, claim_autopost_slot, finish_autopost_slot, check_subscription, record_donation, get_or_create_max_user, bind_max_channel_to_user, disable_channel_by_id, pause_channel_by_id, claim_webhook_event, finish_webhook_event, get_channel_objective, save_objective_strategy, get_all_active_objective_users, claim_objective_review, release_objective_review, get_autopilot_metrics, get_recent_published_posts, update_objective_current_followers, record_follower_snapshot, get_follower_growth
-from services.max_service import send_message, get_bot_info, register_webhook, get_chat_info
+from services.max_service import send_message, get_bot_info, register_webhook, get_chat_info, MAX_SSL_CONTEXT
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ async def poll_max_updates():
     marker = None
     while True:
         try:
-            async with httpx.AsyncClient(verify=certifi.where(), timeout=40.0) as client:
+            async with httpx.AsyncClient(verify=MAX_SSL_CONTEXT, timeout=40.0) as client:
                 params = {"timeout": 30}
                 if marker: params["marker"] = marker
                 resp = await client.get(f"{MAX_API_URL}/updates", headers={"Authorization": MAX_BOT_TOKEN}, params=params)
