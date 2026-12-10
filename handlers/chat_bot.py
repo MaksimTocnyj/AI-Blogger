@@ -10,6 +10,7 @@ from persona import MAXIM_PERSONA
 from database import *
 from config import OWNER_CHAT_ID, PAYMENT_URL
 from services.payment_gateway import create_checkout, is_configured as payment_is_configured
+from services.command_access import is_owner_only_command
 
 active_sessions = {}
 pending_posts = {} 
@@ -79,14 +80,13 @@ def get_help_text(is_owner=False):
         "/bind, /bind_tg, /bind_vk — служебная привязка каналов",
         "/ai, /giga — выбор AI-режима владельца"
     ]
-    result = "📚 **Команды пользователя**\\n" + "\\n".join("• " + item for item in user_commands)
+    result = "📚 **Команды пользователя**\n" + "\n".join("• " + item for item in user_commands)
     if is_owner:
-        result += "\\n\\n🛡 **Команды владельца**\\n" + "\\n".join("• " + item for item in owner_commands)
+        result += "\n\n🛡 **Команды владельца**\n" + "\n".join("• " + item for item in owner_commands)
     else:
-        result += "\\n\\n🔒 Команды владельца обычным пользователям недоступны."
+        result += "\n\n🔒 Команды владельца обычным пользователям недоступны."
     return result
 
-OWNER_ONLY_COMMANDS = {"/ai", "/giga", "/train", "/moderate", "/tickets", "/bind", "/bind_tg", "/bind_vk", "/finance", "/broadcast"}
 
 BACK_BUTTON = [[{"text": "⬅️ В меню", "callback_data": "/menu"}]]
 BIND_MENU = [[{"text": "MAX", "callback_data": "/bind_max"}, {"text": "TG", "callback_data": "/bind_tg"}, {"text": "VK", "callback_data": "/bind_vk"}], BACK_BUTTON]
@@ -157,7 +157,8 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
         return
 
     if text in ("/help", "/commands"):
-        role = get_user_data(current_user).get("role", "user")
+        account = get_user_data(current_user) if current_user else {}
+        role = account.get("role", "user")
         await reply_to_message(chat_id, message_id, get_help_text(role == "owner"), buttons=get_owner_menu() if role == "owner" else get_user_menu())
         return
 
@@ -181,7 +182,7 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
         update_user_field(current_user, "state", "")
         state = ""
 
-    if not is_owner and (text in OWNER_ONLY_COMMANDS or text.startswith(("/approve_ad_", "/reject_ad_", "/reply_ticket_", "/close_ticket_"))):
+    if not is_owner and is_owner_only_command(text):
         await reply_to_message(chat_id, message_id, "🔒 Эта команда доступна только владельцу проекта. Команды твоего аккаунта: /help.", buttons=get_user_menu())
         return
 
