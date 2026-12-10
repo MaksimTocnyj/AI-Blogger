@@ -237,13 +237,23 @@ def link_legacy_user_to_max(username, max_user_id):
             return False
 
         mapped = conn.execute(
-            "SELECT username, role, channel_id, autopilot_enabled, plan_code, paid_until, trial_end "
-            "FROM users WHERE max_user_id=?", (max_user_id,)
+            "SELECT username, role, channel_id, tg_channel, vk_channel, autopilot_enabled, "
+            "plan_code, paid_until, trial_end, theme, goal, ai_prompt, state, donation_url, "
+            "channel_theme, content_pillars, avoid_topics, preferred_tone, ad_rates, ad_contact, "
+            "profanity_consent FROM users WHERE max_user_id=?", (max_user_id,)
         ).fetchone()
         if mapped and mapped[0] != username:
-            mapped_username, mapped_role, channel_id, autopilot_enabled, plan_code, paid_until, mapped_trial = mapped
+            (mapped_username, mapped_role, channel_id, tg_channel, vk_channel, autopilot_enabled,
+             plan_code, paid_until, mapped_trial, theme, goal, ai_prompt, state, donation_url,
+             channel_theme, content_pillars, avoid_topics, preferred_tone, ad_rates, ad_contact,
+             profanity_consent) = mapped
             has_existing_data = (
-                bool(channel_id) or bool(autopilot_enabled) or bool(paid_until)
+                any(value not in (None, "", 0) for value in (
+                    channel_id, tg_channel, vk_channel, theme, goal, ai_prompt, state,
+                    donation_url, channel_theme, content_pillars, avoid_topics,
+                    preferred_tone, ad_rates, ad_contact, profanity_consent,
+                ))
+                or bool(autopilot_enabled) or bool(paid_until)
                 or (plan_code or "free") != "free"
             )
             if not has_existing_data:
