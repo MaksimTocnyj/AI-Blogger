@@ -158,6 +158,10 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
         if linked_max_id and sender_user_id and linked_max_id != str(sender_user_id):
             await reply_to_message(chat_id, message_id, "⛔ Этот аккаунт уже привязан к другому MAX-пользователю. Обратись в поддержку для восстановления доступа.", buttons=get_user_menu())
             return
+        if not sender_user_id or not link_legacy_user_to_max(login_name, sender_user_id):
+            await reply_to_message(chat_id, message_id, "⛔ Не удалось безопасно перенести старый аккаунт: у текущего MAX-профиля уже есть данные. Обратись в поддержку — данные не были перезаписаны.", buttons=get_user_menu())
+            return
+        account = get_user_data(login_name)
         active_sessions[str(chat_id)] = login_name
         role = account.get("role", "user")
         await reply_to_message(chat_id, message_id, f"🔓 Вход выполнен: **{login_name}**.", buttons=get_owner_menu() if role == "owner" else get_user_menu())
