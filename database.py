@@ -286,7 +286,7 @@ def link_legacy_user_to_max(username, max_user_id):
 
             # Preserve the longer trial; the target account's existing role is unchanged.
             preserved_trial = max(target[1] or "", mapped_trial or "") or None
-            conn.execute("UPDATE users SET max_user_id=NULL WHERE username=?", (mapped_username,))
+            conn.execute("UPDATE users SET max_user_id=NULL, role='user', state='' WHERE username=?", (mapped_username,))
             conn.execute(
                 "UPDATE users SET max_user_id=?, trial_end=COALESCE(?,trial_end) WHERE username=?",
                 (max_user_id, preserved_trial, username),
