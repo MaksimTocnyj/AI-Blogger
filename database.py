@@ -300,6 +300,32 @@ def link_legacy_user_to_max(username, max_user_id):
         return False
     finally:
         conn.close()
+def claim_existing_owner_for_max_user(max_user_id):
+    """Bind the sole pre-existing owner account to a MAX ID observed in the configured private owner chat.
+
+    The caller must first verify chat_id == OWNER_CHAT_ID. This helper never
+    grants an owner role; it only links an account that is already marked owner.
+    """
+    max_user_id = str(max_user_id or "").strip()
+    if not max_user_id or max_user_id == "None":
+        return None
+    conn = sqlite3.connect(DB_FILE, timeout=30)
+    try:
+        owners = conn.execute(
+            "SELECT username, max_user_id FROM users WHERE role='owner' ORDER BY created_at"
+        ).fetchall()
+        if len(owners) != 1:
+            return None
+        username, linked_id = owners[0]
+        if linked_id and str(linked_id) != max_user_id:
+            return None
+        if linked_id == max_user_id:
+            return username
+    finally:
+        conn.close()
+    return username if link_legacy_user_to_max(username, max_user_id) else None
+
+
 def check_user(username, password):
     conn = sqlite3.connect(DB_FILE, timeout=30)
     row = conn.execute("SELECT password_hash FROM users WHERE username = ?", (username,)).fetchone()
