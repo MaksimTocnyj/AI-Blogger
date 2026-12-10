@@ -1,6 +1,0 @@
-fastapi
-uvicorn
-httpx
-py-http-mcp-server
-gigachat
-maxo
