@@ -222,6 +222,16 @@ class CommandAccessTests(unittest.TestCase):
         self.assertFalse(is_owner_only_command("/post"))
         self.assertFalse(is_owner_only_command("обычное сообщение"))
 
+    def test_owner_only_persisted_states_are_rejected_for_regular_users(self):
+        from services.command_access import is_owner_only_state
+        self.assertTrue(is_owner_only_state("waiting_for_ai_rule"))
+        self.assertTrue(is_owner_only_state("waiting_for_broadcast"))
+        self.assertTrue(is_owner_only_state("waiting_for_bind_tg"))
+        self.assertTrue(is_owner_only_state("waiting_for_bind_vk"))
+        self.assertTrue(is_owner_only_state("waiting_for_ticket_reply_42"))
+        self.assertFalse(is_owner_only_state("waiting_for_bind_max"))
+        self.assertFalse(is_owner_only_state("waiting_for_topic"))
+
 if __name__ == "__main__":
     unittest.main()
 
