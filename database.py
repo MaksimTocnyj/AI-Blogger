@@ -207,8 +207,8 @@ def user_exists(username):
 def link_legacy_user_to_max(username, max_user_id):
     """Move an unused auto-created MAX placeholder onto a verified legacy account.
 
-    Never merge or discard an active MAX account. If the placeholder already has
-    channel, payment, publishing, support, or usage data, require manual support.
+    Never merge or discard an active MAX account. If the placeholder has any
+    customized settings or business activity, require manual support.
     """
     username = str(username or "").strip()
     max_user_id = str(max_user_id or "").strip()
@@ -237,25 +237,31 @@ def link_legacy_user_to_max(username, max_user_id):
             return False
 
         mapped = conn.execute(
-            "SELECT username, role, channel_id, tg_channel, vk_channel, autopilot_enabled, "
-            "plan_code, paid_until, trial_end, theme, goal, ai_prompt, state, donation_url, "
-            "channel_theme, content_pillars, avoid_topics, preferred_tone, ad_rates, ad_contact, "
-            "profanity_consent FROM users WHERE max_user_id=?", (max_user_id,)
+            """SELECT username, role, channel_id, tg_channel, vk_channel,
+                      autopilot_enabled, plan_code, paid_until, trial_end,
+                      theme, goal, ai_mode, ai_prompt, state, posting_time,
+                      timezone, profanity_consent, donation_url, channel_theme,
+                      content_pillars, avoid_topics, preferred_tone, ad_rates, ad_contact
+               FROM users WHERE max_user_id=?""",
+            (max_user_id,),
         ).fetchone()
         if mapped and mapped[0] != username:
-            (mapped_username, mapped_role, channel_id, tg_channel, vk_channel, autopilot_enabled,
-             plan_code, paid_until, mapped_trial, theme, goal, ai_prompt, state, donation_url,
-             channel_theme, content_pillars, avoid_topics, preferred_tone, ad_rates, ad_contact,
-             profanity_consent) = mapped
-            has_existing_data = (
-                any(value not in (None, "", 0) for value in (
-                    channel_id, tg_channel, vk_channel, theme, goal, ai_prompt, state,
-                    donation_url, channel_theme, content_pillars, avoid_topics,
-                    preferred_tone, ad_rates, ad_contact, profanity_consent,
-                ))
-                or bool(autopilot_enabled) or bool(paid_until)
-                or (plan_code or "free") != "free"
-            )
+            (mapped_username, mapped_role, channel_id, tg_channel, vk_channel,
+             autopilot_enabled, plan_code, paid_until, mapped_trial, theme, goal,
+             ai_mode, ai_prompt, state, posting_time, timezone, profanity_consent,
+             donation_url, channel_theme, content_pillars, avoid_topics,
+             preferred_tone, ad_rates, ad_contact) = mapped
+            has_existing_data = any((
+                bool(channel_id), bool(tg_channel), bool(vk_channel),
+                bool(autopilot_enabled), bool(paid_until),
+                (plan_code or "free") != "free",
+                bool(theme), bool(goal), (ai_mode or "normal") != "normal",
+                bool(ai_prompt), bool(state),
+                (posting_time or "09:00,12:00,18:00") != "09:00,12:00,18:00",
+                (timezone or "3") != "3", bool(profanity_consent),
+                bool(donation_url), bool(channel_theme), bool(content_pillars),
+                bool(avoid_topics), bool(preferred_tone), bool(ad_rates), bool(ad_contact),
+            ))
             if not has_existing_data:
                 for table in related_tables:
                     exists = conn.execute(
@@ -270,9 +276,8 @@ def link_legacy_user_to_max(username, max_user_id):
                 conn.rollback()
                 return False
 
-            # Preserve the longer trial and any explicitly configured owner role.
+            # Preserve the longer trial and the explicitly configured owner role.
             preserved_trial = max(target[1] or "", mapped_trial or "") or None
-            promoted_role = "owner" if mapped_role == "owner" else target[0]
             conn.execute("UPDATE users SET max_user_id=NULL WHERE username=?", (mapped_username,))
             conn.execute(
                 "UPDATE users SET max_user_id=?, trial_end=COALESCE(?,trial_end), "
@@ -288,8 +293,6 @@ def link_legacy_user_to_max(username, max_user_id):
         return False
     finally:
         conn.close()
-
-
 def check_user(username, password):
     conn = sqlite3.connect(DB_FILE, timeout=30)
     row = conn.execute("SELECT password_hash FROM users WHERE username = ?", (username,)).fetchone()
