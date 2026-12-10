@@ -59,6 +59,15 @@ class DatabaseCoreTests(unittest.TestCase):
         self.assertFalse(database.link_legacy_user_to_max("legacy-user-3", "401"))
         self.assertEqual(database.get_or_create_max_user("401"), placeholder)
 
+    def test_legacy_user_cannot_inherit_owner_role_from_placeholder(self):
+        with patch.dict(os.environ, {"OWNER_MAX_USER_ID": "500", "OWNER_USERNAME": ""}, clear=False):
+            owner_placeholder = database.get_or_create_max_user("500")
+            self.assertEqual(database.get_user_data(owner_placeholder)["role"], "owner")
+            self.assertTrue(database.create_user("legacy-owner-claim", "safe-password"))
+            self.assertFalse(database.link_legacy_user_to_max("legacy-owner-claim", "500"))
+            self.assertEqual(database.get_or_create_max_user("500"), owner_placeholder)
+            self.assertEqual(database.get_user_data("legacy-owner-claim")["role"], "user")
+
     def test_legacy_account_link_moves_only_unused_max_placeholder(self):
         self.assertTrue(database.create_user("legacy-user", "legacy-password"))
         self.assertTrue(database.link_legacy_user_to_max("legacy-user", "200"))
