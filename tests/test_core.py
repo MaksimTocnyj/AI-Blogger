@@ -52,6 +52,13 @@ class DatabaseCoreTests(unittest.TestCase):
         self.assertEqual(database.get_or_create_max_user("400"), placeholder)
         self.assertIsNone(database.get_user_data("legacy-user-2")["max_user_id"])
 
+    def test_legacy_account_cannot_overwrite_max_placeholder_preferences(self):
+        placeholder = database.get_or_create_max_user("401")
+        database.update_user_field(placeholder, "channel_theme", "Технологии")
+        self.assertTrue(database.create_user("legacy-user-3", "correct-password"))
+        self.assertFalse(database.link_legacy_user_to_max("legacy-user-3", "401"))
+        self.assertEqual(database.get_or_create_max_user("401"), placeholder)
+
     def test_owner_role_is_not_granted_by_a_hardcoded_username(self):
         self.assertTrue(database.create_user("maksimkhmelev", "safe-test-password"))
         self.assertEqual(database.get_user_data("maksimkhmelev")["role"], "user")
