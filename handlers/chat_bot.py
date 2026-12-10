@@ -8,8 +8,9 @@ from services.max_service import reply_to_message, send_message, get_bot_members
 from handlers.autopilot import generate_post_content, execute_publish
 from persona import MAXIM_PERSONA
 from database import *
-from config import OWNER_CHAT_ID, PAYMENT_URL
+from config import OWNER_CHAT_ID, OWNER_MAX_USER_ID, PAYMENT_URL
 from services.payment_gateway import create_checkout, is_configured as payment_is_configured
+from services.command_access import is_owner_only_command, is_owner_only_state
 
 active_sessions = {}
 pending_posts = {} 
@@ -55,6 +56,40 @@ def get_user_menu():
         [{"text": "👤 Мой аккаунт", "callback_data": "/account"}, {"text": "💎 Тарифы", "callback_data": "/plans"}, {"text": "💳 Оплатить", "callback_data": "/pay"}]
     ]
 
+
+def get_help_text(is_owner=False):
+    user_commands = [
+        "/start — запуск", "/help — список команд", "/menu — открыть меню", "/whoami — показать мой MAX ID",
+        "/account — мой аккаунт", "/plans — тарифы", "/pay — оплата",
+        "/post — создать пост", "/preview_next — предложить следующий пост",
+        "/autopilot — включить/остановить автопилот", "/autopilot_status — статус канала",
+        "/bind_max — привязать MAX-канал", "/theme — тема канала",
+        "/goal — цель канала", "/goal_status — прогресс цели", "/smm — план роста",
+        "/pillars — рубрики", "/avoid — исключаемые темы", "/tone — тон публикаций",
+        "/time — расписание", "/timezone — часовой пояс", "/stat — статистика",
+        "/media_kit — медиакит", "/ad_rates — цены рекламы", "/ad_contact — контакт для рекламы",
+        "/donation — ссылка на донаты", "/viewads — каталог рекламы",
+        "/buyads — отправить рекламу на модерацию", "/adstext — написать рекламный текст",
+        "/support — обратиться в поддержку", "/mode_normal, /mode_math, /mode_genius — режим ИИ",
+        "/mode_swear — режим с матом по согласию", "/agree_swear — согласиться на режим с матом",
+        "/revoke_swear — отозвать согласие", "/goal_update — обновить число подписчиков",
+        "/goal_pause — приостановить стратегию", "/goal_resume — возобновить стратегию"
+    ]
+    owner_commands = [
+        "/finance — финансы проекта",
+        "/broadcast — рассылка пользователям", "/train — правила для AI",
+        "/moderate — модерация рекламы", "/tickets — поддержка пользователей",
+        "/bind, /bind_tg, /bind_vk — служебная привязка каналов",
+        "/ai, /giga — выбор AI-режима владельца"
+    ]
+    result = "📚 **Команды пользователя**\n" + "\n".join("• " + item for item in user_commands)
+    if is_owner:
+        result += "\n\n🛡 **Команды владельца**\n" + "\n".join("• " + item for item in owner_commands)
+    else:
+        result += "\n\n🔒 Команды владельца обычным пользователям недоступны."
+    return result
+
+
 BACK_BUTTON = [[{"text": "⬅️ В меню", "callback_data": "/menu"}]]
 BIND_MENU = [[{"text": "MAX", "callback_data": "/bind_max"}, {"text": "TG", "callback_data": "/bind_tg"}, {"text": "VK", "callback_data": "/bind_vk"}], BACK_BUTTON]
 def make_preview_buttons(token):
@@ -88,11 +123,11 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
         if current_user:
             role = get_user_data(current_user).get("role", "user")
             await reply_to_message(chat_id, message_id,
-                "👋 Добро пожаловать в AI-Blogger! Аккаунт MAX привязан автоматически.\n\n"
-                "Выберите действие в меню или просто напишите вопрос.",
+                "👋 Добро пожаловать в AI-Blogger! Ваш MAX-аккаунт определён.\n\n"
+                "Откройте меню или отправьте /help — там полный список команд и пояснения.",
                 buttons=get_owner_menu() if role == "owner" else get_user_menu())
         else:
-            await reply_to_message(chat_id, message_id, "👋 Привет! Для создания аккаунта напишите боту ещё раз или нажмите /start.")
+            await reply_to_message(chat_id, message_id, "👋 Привет! Не удалось определить MAX-аккаунт. Проверь, что пишешь боту в личные сообщения, затем отправь /start ещё раз. Если ошибка повторится — /support.")
         return
 
     if text.startswith("/newblogger "):
@@ -101,12 +136,41 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
             "Напишите /start — аккаунт уже привязан к MAX.")
         return
 
-    if text.startswith("/blogger "):
-        parts = text.split()
-        if len(parts) == 3 and check_user(parts[1], parts[2]):
-            active_sessions[str(chat_id)] = parts[1]
-            role = get_user_data(parts[1]).get("role", "user")
-            await reply_to_message(chat_id, message_id, f"🔓 Привет, **{parts[1]}**!", buttons=get_owner_menu() if role=="owner" else get_user_menu())
+    if text == "/blogger" or text.startswith("/blogger "):
+        parts = text.split(maxsplit=2)
+        if len(parts) != 3:
+            await reply_to_message(chat_id, message_id, "Формат входа: /blogger ИМЯ ПАРОЛЬ. Не отправляй пароль в публичные чаты. Если используешь обычный вход MAX, он выполняется автоматически.", buttons=get_user_menu())
+            return
+        login_name, password = parts[1], parts[2]
+        if not user_exists(login_name):
+            await reply_to_message(chat_id, message_id, "❌ Аккаунт с таким именем не найден. Проверь имя или создай аккаунт через поддерживаемую регистрацию. Я не буду молча создавать аккаунт при ошибке входа.", buttons=get_user_menu())
+            return
+        if not check_user(login_name, password):
+            await reply_to_message(chat_id, message_id, "❌ Неверный пароль. Проверь пароль и попробуй снова.", buttons=get_user_menu())
+            return
+        account = get_user_data(login_name)
+        linked_max_id = str(account.get("max_user_id") or "")
+        if account.get("role") == "owner":
+            configured_owner_id = str(OWNER_MAX_USER_ID or "").strip()
+            if not sender_user_id or not configured_owner_id or str(sender_user_id) != configured_owner_id:
+                await reply_to_message(chat_id, message_id, "⛔ Вход в аккаунт владельца разрешён только с подтверждённого MAX ID. Проверь /whoami и настройку OWNER_MAX_USER_ID в Railway.", buttons=get_user_menu())
+                return
+        if linked_max_id and sender_user_id and linked_max_id != str(sender_user_id):
+            await reply_to_message(chat_id, message_id, "⛔ Этот аккаунт уже привязан к другому MAX-пользователю. Обратись в поддержку для восстановления доступа.", buttons=get_user_menu())
+            return
+        if not sender_user_id or not link_legacy_user_to_max(login_name, sender_user_id):
+            await reply_to_message(chat_id, message_id, "⛔ Не удалось безопасно перенести старый аккаунт: у текущего MAX-профиля уже есть данные. Обратись в поддержку — данные не были перезаписаны.", buttons=get_user_menu())
+            return
+        account = get_user_data(login_name)
+        active_sessions[str(chat_id)] = login_name
+        role = account.get("role", "user")
+        await reply_to_message(chat_id, message_id, f"🔓 Вход выполнен: **{login_name}**.", buttons=get_owner_menu() if role == "owner" else get_user_menu())
+        return
+
+    if text in ("/help", "/commands"):
+        account = get_user_data(current_user) if current_user else {}
+        role = account.get("role", "user")
+        await reply_to_message(chat_id, message_id, get_help_text(role == "owner"), buttons=get_owner_menu() if role == "owner" else get_user_menu())
         return
 
     if text == "/menu" and current_user:
@@ -124,10 +188,19 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
     role = data.get("role", "user")
     state = data.get("state") or ""
     is_owner = (role == "owner")
+    if not is_owner and is_owner_only_state(state):
+        update_user_field(current_user, "state", "")
+        await reply_to_message(chat_id, message_id, "🔒 Незавершённое действие доступно только владельцу проекта. Состояние сброшено. Отправь /help для списка доступных команд.", buttons=get_user_menu())
+        return
 
     if text.startswith("/"):
         update_user_field(current_user, "state", "")
         state = ""
+
+    if not is_owner and is_owner_only_command(text):
+        await reply_to_message(chat_id, message_id, "🔒 Эта команда доступна только владельцу проекта. Команды твоего аккаунта: /help.", buttons=get_user_menu())
+        return
+
 
     # --- МАШИНА СОСТОЯНИЙ ---
     if state == "waiting_for_topic":
@@ -583,14 +656,26 @@ async def handle_user_message(chat_id: str, message_id: str, user_text: str = No
     editorial_commands = {
         "/pillars": ("waiting_for_content_pillars", "Перечисли 3–7 основных рубрик канала через запятую. Например: новости, инструкции, истории клиентов, разборы. Отправь `-`, чтобы очистить."),
         "/avoid": ("waiting_for_avoid_topics", "Перечисли темы, утверждения и форматы, которых нужно избегать. Например: политика, медицинские обещания, непроверенные слухи. Отправь `-`, чтобы очистить."),
-        "/tone": ("waiting_for_preferred_tone", "Опиши тон публикаций: например, дружелюбный экспертный, энергичный и короткий, спокойный аналитический. Отправь `-`, чтобы очистить."),
+        "/tone": ("waiting_for_preferred_tone", "Выбери готовый тон кнопкой или напиши свой вариант.\n• Дружелюбный экспертный\n• Энергичный и короткий\n• Спокойный аналитический\n• Деловой и лаконичный\n• Обучающий и пошаговый\n• Лёгкий юмористический\n• Эмоциональный сторителлинг\nОтправь `-`, чтобы очистить."),
         "/ad_rates": ("waiting_for_ad_rates", "Укажи прайс и форматы рекламы обычным текстом. Например: рекламный пост — 1500 ₽; нативная интеграция — 2500 ₽; закреп — 500 ₽/день. Не указывай выдуманные охваты. Отправь `-`, чтобы очистить."),
         "/ad_contact": ("waiting_for_ad_contact", "Укажи контакт для рекламодателей: @username, email или HTTPS-ссылку. Отправь `-`, чтобы очистить."),
     }
     if text in editorial_commands:
         new_state, prompt_text = editorial_commands[text]
         update_user_field(current_user, "state", new_state)
-        await reply_to_message(chat_id, message_id, prompt_text, buttons=BACK_BUTTON)
+        buttons = BACK_BUTTON
+        if text == "/tone":
+            buttons = [
+                [{"text": "Дружелюбный экспертный", "callback_data": "Дружелюбный экспертный"}],
+                [{"text": "Энергичный и короткий", "callback_data": "Энергичный и короткий"}],
+                [{"text": "Спокойный аналитический", "callback_data": "Спокойный аналитический"}],
+                [{"text": "Деловой и лаконичный", "callback_data": "Деловой и лаконичный"}],
+                [{"text": "Обучающий и пошаговый", "callback_data": "Обучающий и пошаговый"}],
+                [{"text": "Лёгкий юмористический", "callback_data": "Лёгкий юмористический"}],
+                [{"text": "Эмоциональный сторителлинг", "callback_data": "Эмоциональный сторителлинг"}],
+                BACK_BUTTON[0]
+            ]
+        await reply_to_message(chat_id, message_id, prompt_text, buttons=buttons)
         return
 
     if text == "/theme":

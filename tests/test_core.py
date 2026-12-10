@@ -29,6 +29,81 @@ class DatabaseCoreTests(unittest.TestCase):
         self.assertEqual(database.get_user_data(self.user)["channel_id"], "555")
         self.assertEqual(database.get_user_data(self.owner)["autopilot_enabled"], 0)
 
+
+    def test_user_exists_distinguishes_missing_account_from_bad_password(self):
+        self.assertFalse(database.user_exists("missing-account"))
+        self.assertTrue(database.create_user("known-account", "correct-password"))
+        self.assertTrue(database.user_exists("known-account"))
+        self.assertFalse(database.check_user("known-account", "wrong-password"))
+
+    def test_legacy_account_can_claim_only_an_unused_max_placeholder(self):
+        placeholder = database.get_or_create_max_user("300")
+        self.assertTrue(database.create_user("legacy-user", "correct-password"))
+        self.assertTrue(database.link_legacy_user_to_max("legacy-user", "300"))
+        self.assertEqual(database.get_or_create_max_user("300"), "legacy-user")
+        self.assertIsNone(database.get_user_data(placeholder)["max_user_id"])
+        self.assertEqual(database.get_user_data("legacy-user")["max_user_id"], "300")
+
+    def test_legacy_account_cannot_take_over_max_identity_with_existing_data(self):
+        placeholder = database.get_or_create_max_user("400")
+        database.save_published_post(placeholder, "555", "Topic", "Published content")
+        self.assertTrue(database.create_user("legacy-user-2", "correct-password"))
+        self.assertFalse(database.link_legacy_user_to_max("legacy-user-2", "400"))
+        self.assertEqual(database.get_or_create_max_user("400"), placeholder)
+        self.assertIsNone(database.get_user_data("legacy-user-2")["max_user_id"])
+
+    def test_legacy_account_cannot_overwrite_max_placeholder_preferences(self):
+        placeholder = database.get_or_create_max_user("401")
+        database.update_user_field(placeholder, "channel_theme", "Технологии")
+        self.assertTrue(database.create_user("legacy-user-3", "correct-password"))
+        self.assertFalse(database.link_legacy_user_to_max("legacy-user-3", "401"))
+        self.assertEqual(database.get_or_create_max_user("401"), placeholder)
+
+    def test_legacy_user_cannot_inherit_owner_role_from_placeholder(self):
+        with patch.dict(os.environ, {"OWNER_MAX_USER_ID": "500", "OWNER_USERNAME": ""}, clear=False):
+            owner_placeholder = database.get_or_create_max_user("500")
+            self.assertEqual(database.get_user_data(owner_placeholder)["role"], "owner")
+            self.assertTrue(database.create_user("legacy-owner-claim", "safe-password"))
+            self.assertFalse(database.link_legacy_user_to_max("legacy-owner-claim", "500"))
+            self.assertEqual(database.get_or_create_max_user("500"), owner_placeholder)
+            self.assertEqual(database.get_user_data("legacy-owner-claim")["role"], "user")
+
+    def test_verified_legacy_owner_link_demotes_detached_placeholder(self):
+        with patch.dict(os.environ, {"OWNER_MAX_USER_ID": "501", "OWNER_USERNAME": ""}, clear=False):
+            owner_placeholder = database.get_or_create_max_user("501")
+            self.assertTrue(database.create_user("legacy-owner", "safe-password"))
+            import sqlite3
+            conn = sqlite3.connect(self.db_path)
+            try:
+                conn.execute("UPDATE users SET role='owner' WHERE username='legacy-owner'")
+                conn.commit()
+            finally:
+                conn.close()
+            self.assertTrue(database.link_legacy_user_to_max("legacy-owner", "501"))
+            self.assertEqual(database.get_user_data("legacy-owner")["role"], "owner")
+            self.assertEqual(database.get_user_data("legacy-owner")["max_user_id"], "501")
+            self.assertEqual(database.get_user_data(owner_placeholder)["role"], "user")
+            self.assertIsNone(database.get_user_data(owner_placeholder)["max_user_id"])
+
+    def test_legacy_account_link_moves_only_unused_max_placeholder(self):
+        self.assertTrue(database.create_user("legacy-user", "legacy-password"))
+        self.assertTrue(database.link_legacy_user_to_max("legacy-user", "200"))
+        self.assertEqual(database.get_user_data("legacy-user")["max_user_id"], "200")
+        self.assertIsNone(database.get_user_data(self.user)["max_user_id"])
+
+    def test_legacy_account_link_refuses_placeholder_with_custom_settings(self):
+        self.assertTrue(database.create_user("legacy-user", "legacy-password"))
+        database.update_user_field(self.user, "channel_theme", "Технологии")
+        self.assertFalse(database.link_legacy_user_to_max("legacy-user", "200"))
+        self.assertEqual(database.get_user_data(self.user)["max_user_id"], "200")
+        self.assertIsNone(database.get_user_data("legacy-user")["max_user_id"])
+
+    def test_legacy_link_never_promotes_regular_account_from_owner_placeholder(self):
+        self.assertTrue(database.create_user("legacy-user", "legacy-password"))
+        self.assertFalse(database.link_legacy_user_to_max("legacy-user", "100"))
+        self.assertEqual(database.get_user_data("legacy-user")["role"], "user")
+        self.assertEqual(database.get_user_data(self.owner)["max_user_id"], "100")
+
     def test_owner_role_is_not_granted_by_a_hardcoded_username(self):
         self.assertTrue(database.create_user("maksimkhmelev", "safe-test-password"))
         self.assertEqual(database.get_user_data("maksimkhmelev")["role"], "user")
@@ -202,6 +277,28 @@ class YooKassaAdapterTests(unittest.IsolatedAsyncioTestCase):
                     plan={"code": "free", "title": "Бесплатный", "price_rub": 0},
                 )
 
+
+class CommandAccessTests(unittest.TestCase):
+    def test_owner_commands_are_checked_with_arguments_and_bot_suffix(self):
+        from services.command_access import is_owner_only_command
+        self.assertTrue(is_owner_only_command("/finance"))
+        self.assertTrue(is_owner_only_command("/finance report"))
+        self.assertTrue(is_owner_only_command("/broadcast@ai_blogger всем привет"))
+        self.assertTrue(is_owner_only_command("/bind_tg @channel"))
+        self.assertTrue(is_owner_only_command("/approve_ad_123"))
+        self.assertFalse(is_owner_only_command("/bind_max"))
+        self.assertFalse(is_owner_only_command("/post"))
+        self.assertFalse(is_owner_only_command("обычное сообщение"))
+
+    def test_owner_only_persisted_states_are_rejected_for_regular_users(self):
+        from services.command_access import is_owner_only_state
+        self.assertTrue(is_owner_only_state("waiting_for_ai_rule"))
+        self.assertTrue(is_owner_only_state("waiting_for_broadcast"))
+        self.assertTrue(is_owner_only_state("waiting_for_bind_tg"))
+        self.assertTrue(is_owner_only_state("waiting_for_bind_vk"))
+        self.assertTrue(is_owner_only_state("waiting_for_ticket_reply_42"))
+        self.assertFalse(is_owner_only_state("waiting_for_bind_max"))
+        self.assertFalse(is_owner_only_state("waiting_for_topic"))
 
 if __name__ == "__main__":
     unittest.main()
