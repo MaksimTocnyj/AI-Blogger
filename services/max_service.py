@@ -19,9 +19,49 @@ MAX_SSL_CONTEXT.load_verify_locations(
 
 
 def build_keyboard(buttons):
+    """Build a MAX inline keyboard while tolerating legacy nested button rows.
+
+    Callers normally pass a list of rows, each containing button dictionaries.
+    A few existing flows append BACK_BUTTON (itself a list of rows) as one row,
+    producing an extra nesting level. Normalize that shape instead of crashing.
+    """
     if not buttons:
         return None
-    keyboard = [[{"type": "callback", "text": b["text"], "payload": b["callback_data"]} for b in row] for row in buttons]
+
+    keyboard = []
+    for row in buttons:
+        if isinstance(row, dict):
+            row = [row]
+        if not isinstance(row, (list, tuple)):
+            continue
+
+        normalized_row = []
+        for item in row:
+            if isinstance(item, dict):
+                normalized_row.append(item)
+            elif isinstance(item, (list, tuple)):
+                normalized_row.extend(button for button in item if isinstance(button, dict))
+
+        if not normalized_row:
+            continue
+
+        keyboard_row = []
+        for button in normalized_row:
+            text = button.get("text")
+            callback_data = button.get("callback_data")
+            if text is None or callback_data is None:
+                logger.warning("Skipping malformed MAX keyboard button")
+                continue
+            keyboard_row.append({
+                "type": "callback",
+                "text": str(text),
+                "payload": str(callback_data),
+            })
+        if keyboard_row:
+            keyboard.append(keyboard_row)
+
+    if not keyboard:
+        return None
     return {"attachments": [{"type": "inline_keyboard", "payload": {"buttons": keyboard}}]}
 
 
